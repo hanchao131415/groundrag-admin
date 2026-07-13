@@ -50,3 +50,25 @@ def test_non_production_settings_have_typed_environment_values(tmp_path: Path, a
     assert configured.JWT_ACCESS_TOKEN_EXPIRE_MINUTES == 120
     assert configured.CORS_ORIGINS == ["http://localhost:3100"]
     assert configured.TORTOISE_ORM["connections"]["sqlite"]["credentials"]["file_path"] == str(database_path)
+
+
+def test_relative_database_path_is_resolved_against_project_base(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    configured = Settings(BASE_DIR=str(tmp_path), DATABASE_PATH="data/custom.db")
+
+    expected_path = Path(__file__).resolve().parents[1] / "data" / "custom.db"
+    assert configured.DATABASE_PATH == expected_path
+    assert configured.TORTOISE_ORM["connections"]["sqlite"]["credentials"]["file_path"] == str(expected_path)
+
+
+def test_separate_settings_instance_builds_orm_from_its_database_path(tmp_path: Path) -> None:
+    database_path = tmp_path / "separate.db"
+
+    configured = Settings(DATABASE_PATH=database_path)
+
+    assert "TORTOISE_ORM" not in configured.model_fields_set
+    assert configured.TORTOISE_ORM["connections"]["sqlite"]["credentials"]["file_path"] == str(database_path)

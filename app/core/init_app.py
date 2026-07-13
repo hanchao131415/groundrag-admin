@@ -9,7 +9,7 @@ from tortoise.expressions import Q
 from app.api import api_router
 from app.controllers.api import api_controller
 from app.controllers.user import UserCreate, user_controller
-from app.core.database import configure_tortoise_sqlite
+from app.core.database import configure_tortoise_sqlite, ensure_database_parent
 from app.core.exceptions import (
     DoesNotExist,
     DoesNotExistHandle,
@@ -228,6 +228,7 @@ async def init_roles():
 
 
 async def init_data():
+    ensure_database_parent(settings)
     await init_db()
     await init_superuser()
     await init_menus()

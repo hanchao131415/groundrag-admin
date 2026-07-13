@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -25,15 +25,18 @@ class Settings(BaseSettings):
     CORS_ALLOW_METHODS: list[str] = ["*"]
     CORS_ALLOW_HEADERS: list[str] = ["*"]
 
-    PROJECT_ROOT: str = str(Path(__file__).resolve().parent.parent)
-    BASE_DIR: str = str(Path(PROJECT_ROOT).parent)
-    LOGS_ROOT: str = str(Path(BASE_DIR) / "app" / "logs")
+    PROJECT_ROOT: ClassVar[str] = str(Path(__file__).resolve().parent.parent)
+    BASE_DIR: ClassVar[str] = str(Path(PROJECT_ROOT).parent)
+    LOGS_ROOT: ClassVar[str] = str(Path(BASE_DIR) / "app" / "logs")
     DATETIME_FORMAT: str = "%Y-%m-%d %H:%M:%S"
 
-    TORTOISE_ORM: dict[str, Any] = Field(default_factory=dict)
-
     @model_validator(mode="after")
-    def validate_production_security(self) -> "Settings":
+    def finalize_settings(self) -> "Settings":
+        if str(self.DATABASE_PATH) != ":memory:":
+            if not self.DATABASE_PATH.is_absolute():
+                self.DATABASE_PATH = Path(self.BASE_DIR) / self.DATABASE_PATH
+            self.DATABASE_PATH = self.DATABASE_PATH.resolve()
+
         if self.APP_ENV == "production":
             if self.SECRET_KEY == "change-me" or len(self.SECRET_KEY) < 32:
                 raise ValueError("SECRET_KEY must be changed and contain at least 32 characters in production")
@@ -41,8 +44,9 @@ class Settings(BaseSettings):
                 raise ValueError("CORS_ORIGINS must not contain a wildcard in production")
         return self
 
-    def model_post_init(self, __context: Any) -> None:
-        self.TORTOISE_ORM = {
+    @property
+    def TORTOISE_ORM(self) -> dict[str, Any]:
+        return {
             "connections": {
                 "sqlite": {
                     "engine": "tortoise.backends.sqlite",

@@ -2,12 +2,19 @@ import sqlite3
 
 from tortoise import connections
 
+from app.settings.config import Settings
+
 
 SQLITE_PRAGMAS = (
     "PRAGMA journal_mode=WAL",
     "PRAGMA foreign_keys=ON",
     "PRAGMA busy_timeout=5000",
 )
+
+
+def ensure_database_parent(configured: Settings) -> None:
+    if str(configured.DATABASE_PATH) != ":memory:":
+        configured.DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
 
 
 def configure_sqlite_connection(connection: sqlite3.Connection) -> None:

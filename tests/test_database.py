@@ -4,6 +4,28 @@ from unittest.mock import AsyncMock, call
 
 import pytest
 
+from app.settings.config import Settings
+
+
+def test_ensure_database_parent_creates_resolved_parent(tmp_path: Path) -> None:
+    from app.core.database import ensure_database_parent
+
+    configured = Settings(DATABASE_PATH=tmp_path / "nested" / "app.db")
+
+    ensure_database_parent(configured)
+
+    assert configured.DATABASE_PATH.parent.is_dir()
+
+
+def test_ensure_database_parent_skips_in_memory_database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.core.database import ensure_database_parent
+
+    monkeypatch.chdir(tmp_path)
+
+    ensure_database_parent(Settings(DATABASE_PATH=Path(":memory:")))
+
+    assert list(tmp_path.iterdir()) == []
+
 
 def test_configure_sqlite_connection_applies_safety_pragmas(tmp_path: Path) -> None:
     from app.core.database import configure_sqlite_connection
@@ -68,3 +90,32 @@ async def test_init_db_configures_sqlite_after_aerich_initializes_connections(
     await init_app.init_db()
 
     assert events == ["init_db", "init", "configure", "migrate", "upgrade"]
+
+
+@pytest.mark.asyncio
+async def test_init_data_ensures_database_parent_before_database_initialization(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.core import init_app
+
+    events: list[str] = []
+
+    def fake_ensure_database_parent(configured: Settings) -> None:
+        events.append("ensure_parent")
+
+    async def fake_init_db() -> None:
+        events.append("init_db")
+
+    async def no_op() -> None:
+        pass
+
+    monkeypatch.setattr(init_app, "ensure_database_parent", fake_ensure_database_parent, raising=False)
+    monkeypatch.setattr(init_app, "init_db", fake_init_db)
+    monkeypatch.setattr(init_app, "init_superuser", no_op)
+    monkeypatch.setattr(init_app, "init_menus", no_op)
+    monkeypatch.setattr(init_app, "init_apis", no_op)
+    monkeypatch.setattr(init_app, "init_roles", no_op)
+
+    await init_app.init_data()
+
+    assert events == ["ensure_parent", "init_db"]
