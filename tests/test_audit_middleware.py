@@ -1,3 +1,4 @@
+import asyncio
 from copy import deepcopy
 import json
 
@@ -41,10 +42,18 @@ def test_audit_policy_recursively_redacts_without_mutating_source():
         "name": "kept",
         "Password": "one",
         "nested": [
-            {"old_password": "two", "safe": "yes"},
-            ({"NEW_PASSWORD": "three"}, {"token": "four"}),
+            {"old_password": "two", "confirm_password": "confirm-one", "safe": "yes"},
+            (
+                {"NEW_PASSWORD": "three", "confirmPassword": "confirm-two"},
+                {
+                    "token": "four",
+                    "CONFIRM_PASSWORD": "confirm-three",
+                    "CoNfIrM-PaSsWoRd": "confirm-four",
+                },
+            ),
         ],
         "auth": {"access_token": "five", "secret": "six", "api_key": "seven"},
+        "safe_password_hint": "visible",
     }
     original = deepcopy(source)
 
@@ -54,14 +63,22 @@ def test_audit_policy_recursively_redacts_without_mutating_source():
         "name": "kept",
         "Password": "[REDACTED]",
         "nested": [
-            {"old_password": "[REDACTED]", "safe": "yes"},
-            ({"NEW_PASSWORD": "[REDACTED]"}, {"token": "[REDACTED]"}),
+            {"old_password": "[REDACTED]", "confirm_password": "[REDACTED]", "safe": "yes"},
+            (
+                {"NEW_PASSWORD": "[REDACTED]", "confirmPassword": "[REDACTED]"},
+                {
+                    "token": "[REDACTED]",
+                    "CONFIRM_PASSWORD": "[REDACTED]",
+                    "CoNfIrM-PaSsWoRd": "[REDACTED]",
+                },
+            ),
         ],
         "auth": {
             "access_token": "[REDACTED]",
             "secret": "[REDACTED]",
             "api_key": "[REDACTED]",
         },
+        "safe_password_hint": "visible",
     }
     assert source == original
     assert result is not source
@@ -103,6 +120,62 @@ async def test_skipped_streaming_route_delegates_before_any_audit_body_access(mo
     assert response.body_iterator is not None
     assert await anext(response.body_iterator) == b"first"
     assert consumed == 1
+
+
+@pytest.mark.asyncio
+async def test_skipped_streaming_route_relays_first_chunk_before_stream_completion(monkeypatch):
+    release_stream = asyncio.Event()
+    first_chunk_sent = asyncio.Event()
+    sent = []
+
+    async def stream():
+        yield b"first"
+        await release_stream.wait()
+        yield b"second"
+
+    async def app(scope, receive, send):
+        await StreamingResponse(stream())(scope, receive, send)
+
+    middleware = HttpAuditLogMiddleware(
+        app,
+        methods=["POST"],
+        exclude_paths=["/api/v1/rag/chat"],
+    )
+
+    async def forbidden(*_args, **_kwargs):
+        pytest.fail("excluded streaming route entered the audit path")
+
+    monkeypatch.setattr(middleware, "get_response_body", forbidden)
+    monkeypatch.setattr(AuditLog, "create", forbidden)
+
+    request_seen = False
+
+    async def receive():
+        nonlocal request_seen
+        if not request_seen:
+            request_seen = True
+            return {"type": "http.request", "body": b"", "more_body": False}
+        await asyncio.Event().wait()
+
+    async def send(message):
+        sent.append(message)
+        if message["type"] == "http.response.body" and message.get("body") == b"first":
+            first_chunk_sent.set()
+
+    task = asyncio.create_task(middleware(make_request("/api/v1/rag/chat").scope, receive, send))
+    try:
+        await asyncio.wait_for(first_chunk_sent.wait(), timeout=1)
+        assert task.done() is False
+        assert [message.get("body") for message in sent if message["type"] == "http.response.body"] == [b"first"]
+    finally:
+        release_stream.set()
+        await asyncio.wait_for(task, timeout=1)
+
+    assert [message.get("body") for message in sent if message["type"] == "http.response.body"] == [
+        b"first",
+        b"second",
+        b"",
+    ]
 
 
 @pytest.mark.asyncio

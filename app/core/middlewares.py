@@ -17,8 +17,12 @@ from .bgtask import BgTasks
 
 
 SENSITIVE_FIELDS = frozenset(
-    {"password", "old_password", "new_password", "token", "access_token", "secret", "api_key"}
+    {"password", "oldpassword", "newpassword", "confirmpassword", "token", "accesstoken", "secret", "apikey"}
 )
+
+
+def _normalize_field_name(value: str) -> str:
+    return "".join(character for character in value.casefold() if character.isalnum())
 
 
 @dataclass(frozen=True)
@@ -32,7 +36,9 @@ class AuditPolicy:
     def redact(self, value: Any) -> Any:
         if isinstance(value, dict):
             return {
-                key: "[REDACTED]" if isinstance(key, str) and key.lower() in SENSITIVE_FIELDS else self.redact(item)
+                key: "[REDACTED]"
+                if isinstance(key, str) and _normalize_field_name(key) in SENSITIVE_FIELDS
+                else self.redact(item)
                 for key, item in value.items()
             }
         if isinstance(value, list):
