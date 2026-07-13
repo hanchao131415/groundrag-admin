@@ -58,7 +58,7 @@ def test_relative_database_path_is_resolved_against_project_base(
 ) -> None:
     monkeypatch.chdir(tmp_path)
 
-    configured = Settings(BASE_DIR=str(tmp_path), DATABASE_PATH="data/custom.db")
+    configured = Settings(DATABASE_PATH="data/custom.db")
 
     expected_path = Path(__file__).resolve().parents[1] / "data" / "custom.db"
     assert configured.DATABASE_PATH == expected_path
