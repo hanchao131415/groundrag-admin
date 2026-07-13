@@ -8,7 +8,6 @@ from tortoise.expressions import Q
 
 from app.api import api_router
 from app.controllers.api import api_controller
-from app.controllers.user import UserCreate, user_controller
 from app.core.database import configure_tortoise_sqlite, ensure_database_parent
 from app.core.exceptions import (
     DoesNotExist,
@@ -63,20 +62,6 @@ def register_exceptions(app: FastAPI):
 
 def register_routers(app: FastAPI, prefix: str = "/api"):
     app.include_router(api_router, prefix=prefix)
-
-
-async def init_superuser():
-    user = await user_controller.model.exists()
-    if not user:
-        await user_controller.create_user(
-            UserCreate(
-                username="admin",
-                email="admin@admin.com",
-                password="123456",
-                is_active=True,
-                is_superuser=True,
-            )
-        )
 
 
 async def init_menus():
@@ -230,7 +215,6 @@ async def init_roles():
 async def init_data():
     ensure_database_parent(settings)
     await init_db()
-    await init_superuser()
     await init_menus()
     await init_apis()
     await init_roles()

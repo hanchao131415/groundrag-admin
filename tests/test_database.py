@@ -111,7 +111,6 @@ async def test_init_data_ensures_database_parent_before_database_initialization(
 
     monkeypatch.setattr(init_app, "ensure_database_parent", fake_ensure_database_parent, raising=False)
     monkeypatch.setattr(init_app, "init_db", fake_init_db)
-    monkeypatch.setattr(init_app, "init_superuser", no_op)
     monkeypatch.setattr(init_app, "init_menus", no_op)
     monkeypatch.setattr(init_app, "init_apis", no_op)
     monkeypatch.setattr(init_app, "init_roles", no_op)
