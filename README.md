@@ -7,7 +7,7 @@ foundation; RAG migration is implemented in later vertical phases.
 ## Development Status
 
 - [x] Management template imported as an independent repository
-- [ ] Production configuration and authentication baseline
+- [x] Production configuration and authentication baseline
 - [ ] GroundRAG data and runtime integration
 - [ ] Vue RAG workflows
 - [ ] Deployment and load validation
@@ -19,7 +19,13 @@ web application as separate processes; production deployment is configured separ
 
 ## Local Development
 
-Run the FastAPI backend and Vue/Vite frontend in separate terminals:
+Install the locked backend and frontend dependencies, then run FastAPI and Vue/Vite in
+separate terminals:
+
+```sh
+uv sync --frozen
+cd web && pnpm install --frozen-lockfile && cd ..
+```
 
 ```sh
 make dev-api
@@ -29,23 +35,55 @@ make dev-api
 make dev-web
 ```
 
-Open http://localhost:3100. Vite proxies relative `/api/v1` requests to FastAPI on
-`http://127.0.0.1:8000`. Caddy is not used locally.
+Open http://localhost:3100. Vite listens on port `3100` and proxies relative `/api/v1`
+requests to FastAPI at `http://127.0.0.1:8000`. Caddy is not installed or run for local
+development.
 
 ## Production Startup
 
-Production requires an operator-provided secret of at least 32 characters. Set it in
-the shell or in an untracked `.env` file before starting the topology:
+Production requires Docker with the Compose plugin. Generate a unique `SECRET_KEY` of
+at least 32 characters and set the public origins explicitly. Compose reads variables
+from the current shell and, when present, the untracked repository-root `.env` file.
+For example:
 
 ```sh
 export SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+export CORS_ORIGINS='["https://admin.example.com"]'
+export SITE_ADDRESS='https://admin.example.com'
 make up
 ```
 
-`CORS_ORIGINS` defaults to `["http://localhost"]` and `SITE_ADDRESS` defaults to
-`http://localhost`; override them for the deployed public origin. The app applies the
-versioned Aerich migrations during startup and stores SQLite data in the `app-data`
-volume.
+Do not use the weak placeholder from `.env.example` in production. `CORS_ORIGINS` is a
+JSON array containing the allowed browser origin, and `SITE_ADDRESS` is the matching
+public Caddy address. Although Compose has localhost defaults for these two variables,
+set both for every non-local deployment.
+
+After the services are healthy, create the first administrator. The command prompts
+for a password and confirmation; passwords must contain at least 12 characters.
+
+```sh
+docker compose exec app uv run python -m app.commands.create_admin \
+  --username owner --email owner@example.com
+```
+
+## Production Topology and Operations
+
+Caddy is production-only and is built and started by Compose; it does not require a
+separate host installation. The public surface exposes only ports `80` and `443` from
+Caddy. FastAPI is private on the Compose network. Caddy serves the Vue application and
+proxies `/api/*` requests to FastAPI.
+
+SQLite data persists in the `app-data` named volume. Caddy certificates and runtime
+state persist in `caddy-data`, and its configuration state persists in `caddy-config`.
+The API provides `/api/v1/health/live` for process liveness and
+`/api/v1/health/ready` for database readiness; the latter also gates Caddy startup.
+
+Inspect service state and shut down without deleting named volumes with:
+
+```sh
+docker compose ps
+make down
+```
 
 ## Upstream Template Capabilities
 

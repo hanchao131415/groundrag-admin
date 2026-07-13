@@ -1,3 +1,4 @@
+import json
 import subprocess
 from pathlib import Path
 from uuid import uuid4
@@ -41,3 +42,53 @@ def test_git_tracks_multi_digit_aerich_migration_versions() -> None:
         assert result.returncode == 1, "numbered Aerich migrations must not be ignored"
     finally:
         migration.unlink(missing_ok=True)
+
+
+def test_ci_verifies_backend_frontend_and_container_builds() -> None:
+    workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+
+    assert workflow.startswith("name: ci\n")
+    assert "permissions:\n  contents: read" in workflow
+    assert "push:" in workflow and "pull_request:" in workflow
+    assert "uses: actions/checkout@v4" in workflow
+    assert "uses: astral-sh/setup-uv@v6" in workflow
+    assert 'python-version: "3.12"' in workflow
+    assert "uv sync --frozen" in workflow
+    assert "uv run ruff check app tests migrations" in workflow
+    assert "uv run pytest -v" in workflow
+    assert "uses: pnpm/action-setup@v4" in workflow
+    assert "version: 9.15.9" in workflow
+    assert "uses: actions/setup-node@v4" in workflow
+    assert 'node-version: "20"' in workflow
+    assert "cache-dependency-path: web/pnpm-lock.yaml" in workflow
+    assert "pnpm install --frozen-lockfile" in workflow
+    assert "pnpm lint" in workflow
+    assert "pnpm build" in workflow
+    assert "needs: [backend, frontend]" in workflow
+    assert "docker compose config" in workflow
+    assert "docker compose build" in workflow
+
+
+def test_readme_documents_foundation_operations_without_exposing_fastapi() -> None:
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+
+    assert "- [x] Production configuration and authentication baseline" in readme
+    assert "- [ ] GroundRAG data and runtime integration" in readme
+    assert "make dev-api" in readme and "make dev-web" in readme
+    assert "127.0.0.1:8000" in readme and "localhost:3100" in readme
+    assert "at least 32 characters" in readme
+    assert "SECRET_KEY" in readme and "CORS_ORIGINS" in readme and "SITE_ADDRESS" in readme
+    assert "make up" in readme and "make down" in readme
+    assert "uv run python -m app.commands.create_admin" in readme
+    assert "app-data" in readme and "caddy-data" in readme and "caddy-config" in readme
+    assert "/api/v1/health/live" in readme and "/api/v1/health/ready" in readme
+    assert "only ports `80` and `443`" in readme
+    assert "FastAPI is private" in readme
+    assert "Caddy serves the Vue application" in readme
+    assert "Caddy is production-only" in readme
+
+
+def test_prettier_accepts_repository_checkout_line_endings() -> None:
+    prettier = json.loads((ROOT / "web" / ".prettierrc.json").read_text(encoding="utf-8"))
+
+    assert prettier["endOfLine"] == "auto"
