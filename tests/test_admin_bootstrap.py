@@ -3,6 +3,7 @@ import inspect
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from tortoise.exceptions import IntegrityError
 
 
 def test_validate_admin_input_rejects_short_password() -> None:
@@ -100,6 +101,24 @@ async def test_create_admin_rejects_duplicates_and_closes_connections(
     close_connections.assert_awaited_once()
 
 
+@pytest.mark.asyncio
+async def test_create_admin_translates_insert_race_and_closes_connections(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.commands import create_admin as command
+
+    monkeypatch.setattr(command.Tortoise, "init", AsyncMock())
+    close_connections = AsyncMock()
+    monkeypatch.setattr(command.Tortoise, "close_connections", close_connections)
+    monkeypatch.setattr(command.User, "exists", AsyncMock(side_effect=[False, False]))
+    monkeypatch.setattr(command.User, "create", AsyncMock(side_effect=IntegrityError("unique constraint")))
+
+    with pytest.raises(ValueError, match="^Username or email already exists$"):
+        await command.create_admin("owner", "owner@example.com", "correct-horse-42")
+
+    close_connections.assert_awaited_once()
+
+
 def test_cli_has_no_password_argument() -> None:
     from app.commands.create_admin import build_parser
 
@@ -144,6 +163,31 @@ def test_cli_success_message_does_not_leak_password(
     output = capsys.readouterr()
     assert "created" in output.out.lower()
     assert plaintext not in output.out + output.err
+
+
+def test_cli_reports_concurrent_duplicate_without_traceback_or_password(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from app.commands import create_admin as command
+
+    plaintext = "correct-horse-42"
+    monkeypatch.setattr(command.getpass, "getpass", Mock(side_effect=[plaintext, plaintext]))
+    monkeypatch.setattr(
+        command,
+        "create_admin",
+        AsyncMock(side_effect=ValueError("Username or email already exists")),
+    )
+
+    with pytest.raises(SystemExit) as exc_info:
+        command.main(["--username", "owner", "--email", "owner@example.com"])
+
+    output = capsys.readouterr()
+    combined_output = output.out + output.err
+    assert exc_info.value.code != 0
+    assert "Username or email already exists" in combined_output
+    assert "Traceback" not in combined_output
+    assert plaintext not in combined_output
 
 
 def test_startup_source_contains_no_automatic_superuser_initializer() -> None:

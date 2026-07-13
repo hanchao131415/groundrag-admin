@@ -4,6 +4,7 @@ import getpass
 from collections.abc import Sequence
 
 from tortoise import Tortoise
+from tortoise.exceptions import IntegrityError
 
 from app.models.admin import User
 from app.settings import TORTOISE_ORM
@@ -32,13 +33,16 @@ async def create_admin(username: str, email: str, password: str) -> None:
         if await User.exists(email=email):
             raise ValueError("email already exists")
 
-        await User.create(
-            username=username,
-            email=email,
-            password=get_password_hash(password),
-            is_active=True,
-            is_superuser=True,
-        )
+        try:
+            await User.create(
+                username=username,
+                email=email,
+                password=get_password_hash(password),
+                is_active=True,
+                is_superuser=True,
+            )
+        except IntegrityError as exc:
+            raise ValueError("Username or email already exists") from exc
     finally:
         await Tortoise.close_connections()
 
