@@ -1,10 +1,16 @@
-<p align="center">
-  <a href="https://github.com/mizhexiaoxiao/vue-fastapi-admin">
-    <img alt="Vue FastAPI Admin Logo" width="200" src="https://github.com/mizhexiaoxiao/vue-fastapi-admin/blob/main/deploy/sample-picture/logo.svg">
-  </a>
-</p>
+# GroundRAG Admin
 
-<h1 align="center">vue-fastapi-admin</h1>
+GroundRAG Admin combines a Vue 3 RBAC management application with an explainable,
+department-isolated RAG pipeline. The current branch contains the secured management
+foundation; RAG migration is implemented in later vertical phases.
+
+## Development Status
+
+- [x] Management template imported as an independent repository
+- [ ] Production configuration and authentication baseline
+- [ ] GroundRAG data and runtime integration
+- [ ] Vue RAG workflows
+- [ ] Deployment and load validation
 
 [English](./README-en.md) | 简体中文
 
