@@ -44,6 +44,20 @@ def test_git_tracks_multi_digit_aerich_migration_versions() -> None:
         migration.unlink(missing_ok=True)
 
 
+def test_git_ignores_root_env_but_keeps_example_trackable() -> None:
+    def is_ignored(path: str) -> bool:
+        result = subprocess.run(
+            ["git", "check-ignore", "--no-index", "--quiet", path],
+            cwd=ROOT,
+            check=False,
+        )
+        assert result.returncode in {0, 1}, result.stderr
+        return result.returncode == 0
+
+    assert is_ignored(".env")
+    assert not is_ignored(".env.example")
+
+
 def test_ci_verifies_backend_frontend_and_container_builds() -> None:
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
 
