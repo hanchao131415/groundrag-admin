@@ -143,10 +143,11 @@ class HttpAuditLogMiddleware(BaseHTTPMiddleware):
                 data["summary"] = route.summary
         # 获取用户信息
         try:
-            token = request.headers.get("token")
+            authorization = request.headers.get("authorization", "")
             user_obj = None
-            if token:
-                user_obj: User = await AuthControl.is_authed(token)
+            scheme, _, token = authorization.partition(" ")
+            if scheme.lower() == "bearer" and token and " " not in token:
+                user_obj: User = await AuthControl.resolve_token(token)
             data["user_id"] = user_obj.id if user_obj else 0
             data["username"] = user_obj.username if user_obj else ""
         except Exception:

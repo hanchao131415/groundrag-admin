@@ -14,7 +14,8 @@ class JWTOut(BaseModel):
 
 
 class JWTPayload(BaseModel):
-    user_id: int
+    sub: str
     username: str
     is_superuser: bool
+    iat: datetime
     exp: datetime

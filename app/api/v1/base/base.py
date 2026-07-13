@@ -20,15 +20,16 @@ router = APIRouter()
 async def login_access_token(credentials: CredentialsSchema):
     user: User = await user_controller.authenticate(credentials)
     await user_controller.update_last_login(user.id)
-    access_token_expires = timedelta(minutes=settings.JWT_ACCESS_TOKEN_EXPIRE_MINUTES)
-    expire = datetime.now(timezone.utc) + access_token_expires
+    issued_at = datetime.now(timezone.utc)
+    expire = issued_at + timedelta(minutes=settings.JWT_ACCESS_TOKEN_EXPIRE_MINUTES)
 
     data = JWTOut(
         access_token=create_access_token(
             data=JWTPayload(
-                user_id=user.id,
+                sub=str(user.id),
                 username=user.username,
                 is_superuser=user.is_superuser,
+                iat=issued_at,
                 exp=expire,
             )
         ),

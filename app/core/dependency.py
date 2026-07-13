@@ -1,34 +1,51 @@
-from typing import Optional
-
 import jwt
-from fastapi import Depends, Header, HTTPException, Request
+from fastapi import Depends, HTTPException, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.core.ctx import CTX_USER_ID
 from app.models import Role, User
 from app.settings import settings
 
 
+INVALID_TOKEN_DETAIL = "Invalid or expired access token"
+bearer_scheme = HTTPBearer(auto_error=False)
+
+
+def decode_access_token(token: str, secret: str, algorithm: str) -> dict:
+    try:
+        return jwt.decode(
+            token,
+            secret,
+            algorithms=[algorithm],
+            options={"require": ["sub", "exp"]},
+        )
+    except jwt.PyJWTError as exc:
+        raise HTTPException(status_code=401, detail=INVALID_TOKEN_DETAIL) from exc
+
+
 class AuthControl:
-    @classmethod
-    async def is_authed(cls, token: str = Header(..., description="token验证")) -> Optional["User"]:
+    @staticmethod
+    async def resolve_token(token: str) -> User:
+        payload = decode_access_token(token, settings.SECRET_KEY, settings.JWT_ALGORITHM)
         try:
-            if token == "dev":
-                user = await User.filter().first()
-                user_id = user.id
-            else:
-                decode_data = jwt.decode(token, settings.SECRET_KEY, algorithms=settings.JWT_ALGORITHM)
-                user_id = decode_data.get("user_id")
-            user = await User.filter(id=user_id).first()
-            if not user:
-                raise HTTPException(status_code=401, detail="Authentication failed")
-            CTX_USER_ID.set(int(user_id))
-            return user
-        except jwt.DecodeError:
-            raise HTTPException(status_code=401, detail="无效的Token")
-        except jwt.ExpiredSignatureError:
-            raise HTTPException(status_code=401, detail="登录已过期")
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=f"{repr(e)}")
+            user_id = int(payload["sub"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise HTTPException(status_code=401, detail=INVALID_TOKEN_DETAIL) from exc
+
+        user = await User.filter(id=user_id, is_active=True).first()
+        if not user:
+            raise HTTPException(status_code=401, detail=INVALID_TOKEN_DETAIL)
+        CTX_USER_ID.set(user_id)
+        return user
+
+    @classmethod
+    async def is_authed(
+        cls,
+        credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    ) -> User:
+        if credentials is None or credentials.scheme.lower() != "bearer":
+            raise HTTPException(status_code=401, detail="Bearer token required")
+        return await cls.resolve_token(credentials.credentials)
 
 
 class PermissionControl:
