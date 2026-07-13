@@ -1,4 +1,6 @@
+import subprocess
 from pathlib import Path
+from uuid import uuid4
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,3 +27,17 @@ def test_clean_db_does_not_delete_versioned_migrations() -> None:
     clean_db_recipe = makefile.split("clean-db:", 1)[1].split(".PHONY: migrate", 1)[0]
 
     assert 'name "migrations"' not in clean_db_recipe
+
+
+def test_git_tracks_multi_digit_aerich_migration_versions() -> None:
+    migration = ROOT / "migrations" / "models" / f"10_ignore_contract_{uuid4().hex}.py"
+    migration.write_text("# migration ignore contract\n", encoding="utf-8")
+    try:
+        result = subprocess.run(
+            ["git", "check-ignore", "--quiet", str(migration.relative_to(ROOT))],
+            cwd=ROOT,
+            check=False,
+        )
+        assert result.returncode == 1, "numbered Aerich migrations must not be ignored"
+    finally:
+        migration.unlink(missing_ok=True)
