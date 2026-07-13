@@ -9,6 +9,7 @@ from tortoise.expressions import Q
 from app.api import api_router
 from app.controllers.api import api_controller
 from app.controllers.user import UserCreate, user_controller
+from app.core.database import configure_tortoise_sqlite
 from app.core.exceptions import (
     DoesNotExist,
     DoesNotExistHandle,
@@ -190,6 +191,7 @@ async def init_db():
         pass
 
     await command.init()
+    await configure_tortoise_sqlite()
     try:
         await command.migrate()
     except AttributeError:
