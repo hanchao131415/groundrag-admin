@@ -17,7 +17,7 @@ def decode_access_token(token: str, secret: str, algorithm: str) -> dict:
             token,
             secret,
             algorithms=[algorithm],
-            options={"require": ["sub", "exp"]},
+            options={"require": ["sub", "iat", "exp"]},
         )
     except jwt.PyJWTError as exc:
         raise HTTPException(status_code=401, detail=INVALID_TOKEN_DETAIL) from exc

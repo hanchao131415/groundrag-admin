@@ -85,6 +85,28 @@ def test_audit_policy_recursively_redacts_without_mutating_source():
     assert result["nested"] is not source["nested"]
 
 
+@pytest.mark.parametrize(
+    "field_name",
+    [
+        "password_confirmation",
+        "confirmation_password",
+        "passwordConfirmation",
+        "Confirmation-Password",
+        "PaSsWoRd.CoNfIrMaTiOn",
+    ],
+)
+def test_audit_policy_redacts_confirmation_password_order_variants(field_name):
+    assert AuditPolicy().redact({field_name: "secret"}) == {field_name: "[REDACTED]"}
+
+
+@pytest.mark.parametrize(
+    "field_name",
+    ["safe_password_hint", "password_policy", "confirmation_message", "password_confirmation_status"],
+)
+def test_audit_policy_does_not_overredact_non_secret_fields(field_name):
+    assert AuditPolicy().redact({field_name: "visible"}) == {field_name: "visible"}
+
+
 @pytest.mark.asyncio
 async def test_skipped_streaming_route_delegates_before_any_audit_body_access(monkeypatch):
     consumed = 0

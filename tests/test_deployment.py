@@ -102,6 +102,38 @@ def test_readme_documents_foundation_operations_without_exposing_fastapi() -> No
     assert "Caddy is production-only" in readme
 
 
+def test_english_readme_matches_foundation_security_and_operations_contract() -> None:
+    readme = (ROOT / "README-en.md").read_text(encoding="utf-8")
+    normalized = " ".join(readme.casefold().split())
+
+    assert "python 3.12" in normalized
+    assert "uv sync --frozen" in readme
+    assert "make dev-api" in readme and "make dev-web" in readme
+    assert "127.0.0.1:8000" in readme and "localhost:3100" in readme
+    assert "uv run python -m app.commands.create_admin" in readme
+    assert "SECRET_KEY" in readme and "at least 32 characters" in readme
+    assert "make up" in readme and "Caddy" in readme and "FastAPI is private" in readme
+    assert "GroundRAG data and runtime integration" in readme
+    assert "not implemented" in normalized or "not yet implemented" in normalized
+    assert "username: admin" not in normalized
+    assert "username admin" not in normalized
+    assert "password: 123456" not in normalized
+    assert "password 123456" not in normalized
+    assert "python 3.11" not in normalized
+
+
+def test_pyproject_and_uv_lock_are_the_only_backend_dependency_sources() -> None:
+    assert not (ROOT / "requirements.txt").exists()
+
+    dependency_instruction_files = [ROOT / "README.md", ROOT / "README-en.md", ROOT / "Makefile"]
+    for path in dependency_instruction_files:
+        content = path.read_text(encoding="utf-8").casefold()
+        assert "requirements.txt" not in content, f"stale dependency source referenced by {path.name}"
+
+    assert (ROOT / "pyproject.toml").is_file()
+    assert (ROOT / "uv.lock").is_file()
+
+
 def test_prettier_accepts_repository_checkout_line_endings() -> None:
     prettier = json.loads((ROOT / "web" / ".prettierrc.json").read_text(encoding="utf-8"))
 

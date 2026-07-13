@@ -17,7 +17,18 @@ from .bgtask import BgTasks
 
 
 SENSITIVE_FIELDS = frozenset(
-    {"password", "oldpassword", "newpassword", "confirmpassword", "token", "accesstoken", "secret", "apikey"}
+    {
+        "password",
+        "oldpassword",
+        "newpassword",
+        "confirmpassword",
+        "passwordconfirmation",
+        "confirmationpassword",
+        "token",
+        "accesstoken",
+        "secret",
+        "apikey",
+    }
 )
 
 

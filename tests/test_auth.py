@@ -59,6 +59,21 @@ def test_decode_access_token_rejects_invalid_or_expired_tokens(token):
     assert exc_info.value.detail == ERROR_DETAIL
 
 
+def test_decode_access_token_rejects_token_missing_issued_at_claim():
+    now = datetime.now(timezone.utc)
+    token = jwt.encode(
+        {"sub": "1", "exp": now + timedelta(minutes=5)},
+        settings.SECRET_KEY,
+        algorithm=settings.JWT_ALGORITHM,
+    )
+
+    with pytest.raises(HTTPException) as exc_info:
+        decode_access_token(token, settings.SECRET_KEY, settings.JWT_ALGORITHM)
+
+    assert exc_info.value.status_code == 401
+    assert exc_info.value.detail == ERROR_DETAIL
+
+
 def test_literal_dev_token_has_no_bypass():
     with pytest.raises(HTTPException) as exc_info:
         decode_access_token("dev", settings.SECRET_KEY, settings.JWT_ALGORITHM)
