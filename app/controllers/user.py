@@ -6,8 +6,9 @@ from fastapi.exceptions import HTTPException
 from app.core.crud import CRUDBase
 from app.models.admin import User
 from app.schemas.login import CredentialsSchema
-from app.schemas.users import UserCreate, UserUpdate
+from app.schemas.users import ResetPassword, UserCreate, UserUpdate
 from app.utils.password import get_password_hash, verify_password
+from app.utils.password_policy import validate_strong_password
 
 from .role import role_controller
 
@@ -49,11 +50,15 @@ class UserController(CRUDBase[User, UserCreate, UserUpdate]):
             role_obj = await role_controller.get(id=role_id)
             await user.roles.add(role_obj)
 
-    async def reset_password(self, user_id: int):
-        user_obj = await self.get(id=user_id)
+    async def reset_password(self, reset_in: ResetPassword) -> None:
+        user_obj = await self.get(id=reset_in.user_id)
         if user_obj.is_superuser:
             raise HTTPException(status_code=403, detail="不允许重置超级管理员密码")
-        user_obj.password = get_password_hash(password="123456")
+        try:
+            validate_strong_password(reset_in.new_password, user_obj.username)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        user_obj.password = get_password_hash(password=reset_in.new_password)
         await user_obj.save()
 
 

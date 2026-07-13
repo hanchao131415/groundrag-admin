@@ -1,7 +1,9 @@
 from datetime import datetime
 from typing import List, Optional
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
+
+from app.utils.password_policy import validate_strong_password
 
 
 class BaseUser(BaseModel):
@@ -42,3 +44,21 @@ class UserUpdate(BaseModel):
 class UpdatePassword(BaseModel):
     old_password: str = Field(description="旧密码")
     new_password: str = Field(description="新密码")
+
+
+class ResetPassword(BaseModel):
+    user_id: int = Field(description="用户ID")
+    new_password: str = Field(description="新密码")
+    confirm_password: str = Field(description="确认密码")
+
+    @field_validator("new_password")
+    @classmethod
+    def validate_password_strength(cls, password: str) -> str:
+        validate_strong_password(password)
+        return password
+
+    @model_validator(mode="after")
+    def validate_confirmation(self) -> "ResetPassword":
+        if self.new_password != self.confirm_password:
+            raise ValueError("passwords do not match")
+        return self

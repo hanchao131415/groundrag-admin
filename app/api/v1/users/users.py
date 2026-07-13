@@ -1,6 +1,6 @@
 import logging
 
-from fastapi import APIRouter, Body, Query
+from fastapi import APIRouter, Query
 from tortoise.expressions import Q
 
 from app.controllers.dept import dept_controller
@@ -76,6 +76,6 @@ async def delete_user(
 
 
 @router.post("/reset_password", summary="重置密码")
-async def reset_password(user_id: int = Body(..., description="用户ID", embed=True)):
-    await user_controller.reset_password(user_id)
-    return Success(msg="密码已重置为123456")
+async def reset_password(reset_in: ResetPassword):
+    await user_controller.reset_password(reset_in)
+    return Success(msg="密码重置成功")

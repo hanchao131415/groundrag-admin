@@ -14,6 +14,7 @@ import {
   NLayout,
   NLayoutSider,
   NLayoutContent,
+  NModal,
   NTreeSelect,
 } from 'naive-ui'
 
@@ -57,6 +58,64 @@ const {
 
 const roleOption = ref([])
 const deptOption = ref([])
+const resetVisible = ref(false)
+const resetLoading = ref(false)
+const resetFormRef = ref(null)
+const resetForm = ref({ user_id: null, username: '', new_password: '', confirm_password: '' })
+
+const resetRules = {
+  new_password: [
+    { required: true, message: '请输入新密码', trigger: ['input', 'blur'] },
+    { min: 12, message: '密码至少需要12个字符', trigger: ['input', 'blur'] },
+  ],
+  confirm_password: [
+    { required: true, message: '请再次输入新密码', trigger: ['input', 'blur'] },
+    {
+      trigger: ['input', 'blur'],
+      validator: (_rule, value) => value === resetForm.value.new_password,
+      message: '两次密码输入不一致',
+    },
+  ],
+}
+
+function clearResetForm() {
+  resetForm.value = { user_id: null, username: '', new_password: '', confirm_password: '' }
+  resetFormRef.value?.restoreValidation()
+}
+
+function openResetModal(row) {
+  resetForm.value.user_id = row.id
+  resetForm.value.username = row.username
+  resetVisible.value = true
+}
+
+function closeResetModal() {
+  resetVisible.value = false
+  clearResetForm()
+}
+
+async function submitPasswordReset() {
+  try {
+    await resetFormRef.value?.validate()
+  } catch {
+    return
+  }
+
+  resetLoading.value = true
+  try {
+    await api.resetPassword({
+      user_id: resetForm.value.user_id,
+      new_password: resetForm.value.new_password,
+      confirm_password: resetForm.value.confirm_password,
+    })
+    $message.success('密码重置成功')
+    closeResetModal()
+  } catch (error) {
+    $message.error('重置密码失败: ' + error.message)
+  } finally {
+    resetLoading.value = false
+  }
+}
 
 onMounted(() => {
   $table.value?.handleSearch()
@@ -204,39 +263,21 @@ const columns = [
           }
         ),
         !row.is_superuser &&
-          h(
-            NPopconfirm,
-            {
-              onPositiveClick: async () => {
-                try {
-                  await api.resetPassword({ user_id: row.id })
-                  $message.success('密码已成功重置为123456')
-                  await $table.value?.handleSearch()
-                } catch (error) {
-                  $message.error('重置密码失败: ' + error.message)
-                }
+          withDirectives(
+            h(
+              NButton,
+              {
+                size: 'small',
+                type: 'warning',
+                style: 'margin-right: 8px;',
+                onClick: () => openResetModal(row),
               },
-              onNegativeClick: () => {},
-            },
-            {
-              trigger: () =>
-                withDirectives(
-                  h(
-                    NButton,
-                    {
-                      size: 'small',
-                      type: 'warning',
-                      style: 'margin-right: 8px;',
-                    },
-                    {
-                      default: () => '重置密码',
-                      icon: renderIcon('material-symbols:lock-reset', { size: 16 }),
-                    }
-                  ),
-                  [[vPermission, 'post/api/v1/user/reset_password']]
-                ),
-              default: () => h('div', {}, '确定重置用户密码为123456吗?'),
-            }
+              {
+                default: () => '重置密码',
+                icon: renderIcon('material-symbols:lock-reset', { size: 16 }),
+              }
+            ),
+            [[vPermission, 'post/api/v1/user/reset_password']]
           ),
       ]
     },
@@ -366,8 +407,8 @@ const validateAddUser = {
         :data="deptOption"
         key-field="id"
         label-field="name"
-        default-expand-all
         block-line
+        default-expand-all
         :node-props="nodeProps"
       >
       </NTree>
@@ -491,5 +532,49 @@ const validateAddUser = {
       </CommonPage>
     </NLayoutContent>
   </NLayout>
+  <NModal
+    v-model:show="resetVisible"
+    preset="card"
+    title="重置密码"
+    :style="{ width: 'min(440px, calc(100vw - 32px))' }"
+    :mask-closable="false"
+    @after-leave="clearResetForm"
+  >
+    <NForm
+      ref="resetFormRef"
+      :model="resetForm"
+      :rules="resetRules"
+      label-placement="left"
+      :label-width="88"
+    >
+      <NFormItem label="用户" path="username">
+        <NInput :value="resetForm.username" disabled />
+      </NFormItem>
+      <NFormItem label="新密码" path="new_password">
+        <NInput
+          v-model:value="resetForm.new_password"
+          type="password"
+          show-password-on="mousedown"
+          placeholder="请输入至少12个字符"
+        />
+      </NFormItem>
+      <NFormItem label="确认密码" path="confirm_password">
+        <NInput
+          v-model:value="resetForm.confirm_password"
+          type="password"
+          show-password-on="mousedown"
+          placeholder="请再次输入新密码"
+        />
+      </NFormItem>
+    </NForm>
+    <template #footer>
+      <NSpace justify="end">
+        <NButton :disabled="resetLoading" @click="closeResetModal">取消</NButton>
+        <NButton type="primary" :loading="resetLoading" @click="submitPasswordReset">
+          确认重置
+        </NButton>
+      </NSpace>
+    </template>
+  </NModal>
   <!-- 业务页面 -->
 </template>

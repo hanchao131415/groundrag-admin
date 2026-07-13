@@ -9,16 +9,11 @@ from tortoise.exceptions import IntegrityError
 from app.models.admin import User
 from app.settings import TORTOISE_ORM
 from app.utils.password import get_password_hash
+from app.utils.password_policy import validate_strong_password
 
 
 def validate_admin_input(username: str, email: str, password: str) -> None:
-    normalized_password = password.casefold()
-    if normalized_password in {"123456", "password"}:
-        raise ValueError("Password is not allowed")
-    if normalized_password == username.casefold():
-        raise ValueError("Password must not match username")
-    if len(password) < 12:
-        raise ValueError("password must be at least 12 characters")
+    validate_strong_password(password, username)
 
     if "@" not in email:
         raise ValueError("email must contain @")
