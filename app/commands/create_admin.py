@@ -11,12 +11,13 @@ from app.utils.password import get_password_hash
 
 
 def validate_admin_input(username: str, email: str, password: str) -> None:
+    normalized_password = password.casefold()
+    if normalized_password in {"123456", "password"}:
+        raise ValueError("Password is not allowed")
+    if normalized_password == username.casefold():
+        raise ValueError("Password must not match username")
     if len(password) < 12:
         raise ValueError("password must be at least 12 characters")
-
-    normalized_password = password.casefold()
-    if normalized_password in {"123456", "password", username.casefold()}:
-        raise ValueError("password must not be a common password or match the username")
 
     if "@" not in email:
         raise ValueError("email must contain @")

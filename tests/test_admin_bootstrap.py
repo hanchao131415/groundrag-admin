@@ -12,12 +12,19 @@ def test_validate_admin_input_rejects_short_password() -> None:
         validate_admin_input("owner", "owner@example.com", "short")
 
 
-@pytest.mark.parametrize("password", ["123456", "PASSWORD", "OwNeR"])
-def test_validate_admin_input_rejects_forbidden_passwords(password: str) -> None:
+@pytest.mark.parametrize("password", ["123456", "PASSWORD"])
+def test_validate_admin_input_rejects_common_passwords_with_stable_message(password: str) -> None:
     from app.commands.create_admin import validate_admin_input
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="^Password is not allowed$"):
         validate_admin_input("owner", "owner@example.com", password)
+
+
+def test_validate_admin_input_rejects_password_equal_to_long_username_case_insensitively() -> None:
+    from app.commands.create_admin import validate_admin_input
+
+    with pytest.raises(ValueError, match="^Password must not match username$"):
+        validate_admin_input("LongAdminOwner", "owner@example.com", "lONGaDMINoWNER")
 
 
 def test_validate_admin_input_rejects_invalid_email() -> None:
