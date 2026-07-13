@@ -11,6 +11,16 @@ def test_production_rejects_default_secret_key(tmp_path: Path) -> None:
         Settings(APP_ENV="production", SECRET_KEY="change-me", DATABASE_PATH=tmp_path / "app.db")
 
 
+def test_production_rejects_weak_secret_key(tmp_path: Path) -> None:
+    with pytest.raises(ValidationError, match="SECRET_KEY"):
+        Settings(
+            APP_ENV="production",
+            SECRET_KEY="short",
+            DATABASE_PATH=tmp_path / "app.db",
+            CORS_ORIGINS=["https://admin.example.com"],
+        )
+
+
 def test_production_rejects_wildcard_cors_origins(tmp_path: Path) -> None:
     with pytest.raises(ValidationError, match="CORS_ORIGINS"):
         Settings(
