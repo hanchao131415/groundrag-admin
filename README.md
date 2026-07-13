@@ -32,6 +32,21 @@ make dev-web
 Open http://localhost:3100. Vite proxies relative `/api/v1` requests to FastAPI on
 `http://127.0.0.1:8000`. Caddy is not used locally.
 
+## Production Startup
+
+Production requires an operator-provided secret of at least 32 characters. Set it in
+the shell or in an untracked `.env` file before starting the topology:
+
+```sh
+export SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+make up
+```
+
+`CORS_ORIGINS` defaults to `["http://localhost"]` and `SITE_ADDRESS` defaults to
+`http://localhost`; override them for the deployed public origin. The app applies the
+versioned Aerich migrations during startup and stores SQLite data in the `app-data`
+volume.
+
 ## Upstream Template Capabilities
 
 The following capabilities describe the imported management foundation, not completed

@@ -8,11 +8,13 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 
 COPY app ./app
+COPY migrations ./migrations
 COPY pyproject.toml ./
 
 RUN useradd --create-home --uid 10001 app \
     && mkdir -p /app/data \
-    && chown -R app:app /app
+    && chown -R app:app /app \
+    && chmod -R a-w /app/migrations
 
 USER app
 

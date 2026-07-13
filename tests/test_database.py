@@ -58,7 +58,7 @@ async def test_configure_tortoise_sqlite_executes_ordered_pragmas(monkeypatch: p
 
 
 @pytest.mark.asyncio
-async def test_init_db_configures_sqlite_after_aerich_initializes_connections(
+async def test_init_db_applies_tracked_migrations_without_generating_source_files(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from app.core import init_app
@@ -69,14 +69,8 @@ async def test_init_db_configures_sqlite_after_aerich_initializes_connections(
         def __init__(self, tortoise_config: dict) -> None:
             self.tortoise_config = tortoise_config
 
-        async def init_db(self, safe: bool) -> None:
-            events.append("init_db")
-
         async def init(self) -> None:
             events.append("init")
-
-        async def migrate(self) -> None:
-            events.append("migrate")
 
         async def upgrade(self, run_in_transaction: bool) -> None:
             events.append("upgrade")
@@ -89,7 +83,7 @@ async def test_init_db_configures_sqlite_after_aerich_initializes_connections(
 
     await init_app.init_db()
 
-    assert events == ["init_db", "init", "configure", "migrate", "upgrade"]
+    assert events == ["init", "configure", "upgrade"]
 
 
 @pytest.mark.asyncio

@@ -4,10 +4,13 @@ services:
       context: .
       dockerfile: Dockerfile.app
     env_file:
-      - .env
+      - path: .env
+        required: false
     environment:
       APP_ENV: production
       DATABASE_PATH: /app/data/db.sqlite3
+      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY to a random value of at least 32 characters}
+      CORS_ORIGINS: '${CORS_ORIGINS:-["http://localhost"]}'
     expose:
       - "8000"
     volumes:

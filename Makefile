@@ -91,8 +91,7 @@ format: ## Run code formatter
 
 
 .PHONY: clean-db
-clean-db: ## 删除migrations文件夹和db.sqlite3
-	find . -type d -name "migrations" -exec rm -rf {} +
+clean-db: ## 删除本地SQLite数据库文件
 	rm -f db.sqlite3 db.sqlite3-shm db.sqlite3-wal
 
 .PHONY: migrate
