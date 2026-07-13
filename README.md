@@ -14,9 +14,23 @@ foundation; RAG migration is implemented in later vertical phases.
 
 ## Current Phase
 
-This branch is the secured management foundation. Verified local development and
-production deployment commands will be added by Tasks 7-8; until then, this README
-intentionally does not publish startup or deployment commands.
+This branch is the secured management foundation. Local development runs the API and
+web application as separate processes; production deployment is configured separately.
+
+## Local Development
+
+Run the FastAPI backend and Vue/Vite frontend in separate terminals:
+
+```sh
+make dev-api
+```
+
+```sh
+make dev-web
+```
+
+Open http://localhost:3100. Vite proxies relative `/api/v1` requests to FastAPI on
+`http://127.0.0.1:8000`. Caddy is not used locally.
 
 ## Upstream Template Capabilities
 

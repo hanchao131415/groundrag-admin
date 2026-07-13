@@ -34,6 +34,29 @@ targets:
 # Development targets
 # -------------
 
+.PHONY: dev-api dev-web test test-web build-web up down
+
+dev-api: ## Run FastAPI with reload on :8000
+	uv run uvicorn app:app --reload --host 127.0.0.1 --port 8000
+
+dev-web: ## Run Vue/Vite with HMR on :3100
+	cd web && pnpm dev
+
+test: ## Run backend tests
+	uv run pytest -v
+
+test-web: ## Run frontend checks
+	cd web && pnpm lint && pnpm build
+
+build-web: ## Build production Vue assets
+	cd web && pnpm build
+
+up: ## Build and start the production topology
+	docker compose up -d --build
+
+down: ## Stop the production topology
+	docker compose down
+
 .PHONY: install
 install: ## Install dependencies
 	uv add pyproject.toml
@@ -66,12 +89,6 @@ format: ## Run code formatter
 	black ./
 	isort ./ --profile black
 
-
-.PHONY: test
-test: ## Run the test suite
-	$(eval include .env)
-	$(eval export $(sh sed 's/=.*//' .env))
-	pytest -vv -s --cache-clear ./
 
 .PHONY: clean-db
 clean-db: ## 删除migrations文件夹和db.sqlite3
