@@ -1,5 +1,5 @@
 import json
-import re
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, AsyncGenerator
 
@@ -14,6 +14,32 @@ from app.core.dependency import AuthControl
 from app.models.admin import AuditLog, User
 
 from .bgtask import BgTasks
+
+
+SENSITIVE_FIELDS = frozenset(
+    {"password", "old_password", "new_password", "token", "access_token", "secret", "api_key"}
+)
+
+
+@dataclass(frozen=True)
+class AuditPolicy:
+    excluded_prefixes: tuple[str, ...] = ()
+
+    def should_skip(self, method: str, path: str) -> bool:
+        del method
+        return any(path == prefix or path.startswith(f"{prefix.rstrip('/')}/") for prefix in self.excluded_prefixes)
+
+    def redact(self, value: Any) -> Any:
+        if isinstance(value, dict):
+            return {
+                key: "[REDACTED]" if isinstance(key, str) and key.lower() in SENSITIVE_FIELDS else self.redact(item)
+                for key, item in value.items()
+            }
+        if isinstance(value, list):
+            return [self.redact(item) for item in value]
+        if isinstance(value, tuple):
+            return tuple(self.redact(item) for item in value)
+        return value
 
 
 class SimpleBaseMiddleware:
@@ -51,6 +77,7 @@ class HttpAuditLogMiddleware(BaseHTTPMiddleware):
         super().__init__(app)
         self.methods = methods
         self.exclude_paths = exclude_paths
+        self.policy = AuditPolicy(excluded_prefixes=tuple(exclude_paths))
         self.audit_log_paths = ["/api/v1/auditlog/list"]
         self.max_body_size = 1024 * 1024  # 1MB 响应体大小限制
 
@@ -161,19 +188,19 @@ class HttpAuditLogMiddleware(BaseHTTPMiddleware):
 
     async def after_request(self, request: Request, response: Response, process_time: int):
         if request.method in self.methods:
-            for path in self.exclude_paths:
-                if re.search(path, request.url.path, re.I) is not None:
-                    return
             data: dict = await self.get_request_log(request=request, response=response)
             data["response_time"] = process_time
 
-            data["request_args"] = request.state.request_args
-            data["response_body"] = await self.get_response_body(request, response)
+            data["request_args"] = self.policy.redact(request.state.request_args)
+            data["response_body"] = self.policy.redact(await self.get_response_body(request, response))
             await AuditLog.create(**data)
 
         return response
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
+        if self.policy.should_skip(request.method, request.url.path):
+            return await call_next(request)
+
         start_time: datetime = datetime.now()
         await self.before_request(request)
         response = await call_next(request)
