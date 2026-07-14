@@ -79,10 +79,19 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
           </NGrid>
 
           <template v-if="status.errors && status.errors.length > 0">
-            <NAlert type="warning" title="初始化告警" style="margin-top:16px">
-              <ul style="margin:4px 0;padding-left:20px">
-                <li v-for="(e, i) in status.errors" :key="i">{{ e }}</li>
-              </ul>
+            <NAlert type="warning" title="初始化警告" style="margin-top:16px">
+              <template #default>
+                <div v-for="(e, i) in status.errors" :key="i"
+                     style="padding:4px 0;word-break:break-all;line-height:1.6;font-size:13px">
+                  {{ i + 1 }}. {{ e }}
+                </div>
+              </template>
+            </NAlert>
+            <NAlert v-if="status.errors.some(e => e.includes('Python 3.13'))" type="info" style="margin-top:8px" title="解决方法">
+              当前 Python 版本不兼容。请在项目目录执行：
+              <br/><code>uv python install 3.13</code>
+              <br/><code>uv sync</code>
+              <br/>然后重启应用。
             </NAlert>
           </template>
         </NSpin>

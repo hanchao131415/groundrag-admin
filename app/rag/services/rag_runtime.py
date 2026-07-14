@@ -77,28 +77,28 @@ class RAGRuntime:
         try:
             self._init_data_prep()
         except Exception as exc:
-            msg = f"data_preparation: {exc}"
+            msg = f"文档处理模块: {_short_error(exc)}"
             logger.warning("RAG init failed: %s", msg)
             self._errors.append(msg)
 
         try:
             self._init_index()
         except Exception as exc:
-            msg = f"index: {exc}"
+            msg = f"索引/嵌入模块: {_short_error(exc)}"
             logger.warning("RAG init failed: %s", msg)
             self._errors.append(msg)
 
         try:
             self._init_tracer()
         except Exception as exc:
-            msg = f"tracer: {exc}"
+            msg = f"追踪模块: {_short_error(exc)}"
             logger.warning("RAG init failed: %s", msg)
             self._errors.append(msg)
 
         try:
             self._init_cache()
         except Exception as exc:
-            msg = f"cache: {exc}"
+            msg = f"缓存模块: {_short_error(exc)}"
             logger.warning("RAG init failed: %s", msg)
             self._errors.append(msg)
 
@@ -106,14 +106,14 @@ class RAGRuntime:
             try:
                 self._init_retrieval()
             except Exception as exc:
-                msg = f"retrieval: {exc}"
+                msg = f"检索模块: {_short_error(exc)}"
                 logger.warning("RAG init failed: %s", msg)
                 self._errors.append(msg)
 
         try:
             self._init_generation()
         except Exception as exc:
-            msg = f"generation: {exc}"
+            msg = f"生成模块: {_short_error(exc)}"
             logger.warning("RAG init failed: %s", msg)
             self._errors.append(msg)
 
@@ -433,6 +433,15 @@ class RAGRuntime:
             )
         except Exception:
             logger.warning("Failed to write query log to database", exc_info=True)
+
+
+def _short_error(exc: Exception) -> str:
+    """Return a user-friendly one-line error message."""
+    msg = str(exc).split("\n")[0]  # first line only
+    # Translate common cryptic errors
+    if "extra_items" in msg:
+        return "需要 Python 3.13+，请运行: uv python install 3.13 && uv sync"
+    return msg[:200]
 
 
 def _department_signature(department_ids: Optional[Sequence[int]]) -> str:
