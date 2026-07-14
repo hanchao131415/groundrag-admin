@@ -1,7 +1,7 @@
 from fastapi import APIRouter
 
 from app.core.dependency import DependPermission
-from app.rag.api import knowledge_router
+from app.rag.api import document_router, knowledge_router
 
 from .apis import apis_router
 from .auditlog import auditlog_router
@@ -23,3 +23,4 @@ v1_router.include_router(apis_router, prefix="/api", dependencies=[DependPermiss
 v1_router.include_router(depts_router, prefix="/dept", dependencies=[DependPermission])
 v1_router.include_router(auditlog_router, prefix="/auditlog", dependencies=[DependPermission])
 v1_router.include_router(knowledge_router, prefix="/rag/knowledge-bases", tags=["rag-knowledge-bases"])
+v1_router.include_router(document_router, prefix="/rag/documents", tags=["rag-documents"])
