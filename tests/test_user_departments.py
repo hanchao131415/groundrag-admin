@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from pydantic import ValidationError
+from tortoise import Tortoise
 
 
 def user_create_payload(**overrides):
@@ -16,6 +17,45 @@ def user_create_payload(**overrides):
     }
     payload.update(overrides)
     return payload
+
+
+@pytest.fixture
+async def tortoise_db():
+    await Tortoise.init(
+        config={
+            "connections": {"sqlite": "sqlite://:memory:"},
+            "apps": {
+                "models": {
+                    "models": ["app.models.admin", "app.models.rag"],
+                    "default_connection": "sqlite",
+                }
+            },
+        }
+    )
+    await Tortoise.generate_schemas()
+    try:
+        yield
+    finally:
+        await Tortoise.close_connections()
+        await Tortoise._reset_apps()
+
+
+async def seed_user_assignments():
+    from app.models.admin import Dept, Role, User
+    from app.models.rag import UserDepartment
+
+    role_one = await Role.create(name="role-one")
+    role_two = await Role.create(name="role-two")
+    dept_one = await Dept.create(name="dept-one")
+    dept_two = await Dept.create(name="dept-two")
+    user = await User.create(
+        username="operator",
+        email="operator@example.com",
+        password="$argon2id$existing-hash",
+    )
+    await user.roles.add(role_one)
+    await UserDepartment.create(user=user, dept=dept_one, is_primary=True)
+    return user, role_one, role_two, dept_one, dept_two
 
 
 @pytest.mark.parametrize("schema_name", ["UserCreate", "UserUpdate"])
@@ -70,6 +110,30 @@ def test_create_dict_excludes_all_relationship_fields() -> None:
 
 
 @pytest.mark.asyncio
+async def test_dict_update_excludes_identity_and_relationship_fields(tortoise_db) -> None:
+    from app.controllers.user import user_controller
+
+    user, role_one, _, dept_one, _ = await seed_user_assignments()
+
+    updated = await user_controller.update(
+        id=user.id,
+        obj_in={
+            "id": user.id + 100,
+            "username": "renamed",
+            "role_ids": [999],
+            "department_ids": [999],
+            "primary_department_id": 999,
+        },
+    )
+
+    assert updated.id == user.id
+    assert updated.username == "renamed"
+    assert await updated.roles.all().values_list("id", flat=True) == [role_one.id]
+    links = await updated.user_departments.all()
+    assert [(link.dept_id, link.is_primary) for link in links] == [(dept_one.id, True)]
+
+
+@pytest.mark.asyncio
 async def test_replace_departments_validates_every_department_before_writing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -92,6 +156,24 @@ async def test_replace_departments_validates_every_department_before_writing(
 
     links_filter.assert_not_called()
     bulk_create.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_replace_departments_rejects_soft_deleted_department_without_writing(
+    tortoise_db,
+) -> None:
+    from app.controllers.user import user_controller
+    from app.models.rag import UserDepartment
+
+    user, _, _, dept_one, dept_two = await seed_user_assignments()
+    dept_two.is_deleted = True
+    await dept_two.save()
+
+    with pytest.raises(ValueError, match="deleted"):
+        await user_controller.replace_departments(user, [dept_two.id], dept_two.id)
+
+    links = await UserDepartment.filter(user_id=user.id).all()
+    assert [(link.dept_id, link.is_primary) for link in links] == [(dept_one.id, True)]
 
 
 @pytest.mark.asyncio
@@ -173,6 +255,60 @@ async def test_user_writes_share_one_transaction(
     assert write.await_args.kwargs["using_db"] is connection
     assert controller.update_roles.await_args.kwargs["using_db"] is connection
     assert controller.replace_departments.await_args.kwargs["using_db"] is connection
+
+
+@pytest.mark.asyncio
+async def test_failed_department_replacement_rolls_back_user_roles_and_departments(
+    tortoise_db,
+) -> None:
+    from app.api.v1.users.users import update_user
+    from app.models.admin import User
+    from app.models.rag import UserDepartment
+    from app.schemas.users import UserUpdate
+
+    user, role_one, role_two, dept_one, _ = await seed_user_assignments()
+    payload = UserUpdate(
+        id=user.id,
+        email=user.email,
+        username="changed-first",
+        role_ids=[role_two.id],
+        department_ids=[999999],
+        primary_department_id=999999,
+    )
+
+    with pytest.raises(ValueError, match="department"):
+        await update_user(payload)
+
+    stored = await User.get(id=user.id)
+    assert stored.username == "operator"
+    assert await stored.roles.all().values_list("id", flat=True) == [role_one.id]
+    links = await UserDepartment.filter(user_id=user.id).all()
+    assert [(link.dept_id, link.is_primary) for link in links] == [(dept_one.id, True)]
+
+
+@pytest.mark.asyncio
+async def test_update_exactly_replaces_roles_and_preserves_password_hash(tortoise_db) -> None:
+    from app.api.v1.users.users import update_user
+    from app.models.admin import User
+    from app.schemas.users import UserUpdate
+
+    user, _, role_two, dept_one, _ = await seed_user_assignments()
+    original_hash = user.password
+    payload = UserUpdate(
+        id=user.id,
+        email=user.email,
+        username="renamed",
+        role_ids=[role_two.id],
+        department_ids=[dept_one.id],
+        primary_department_id=dept_one.id,
+    )
+
+    await update_user(payload)
+
+    stored = await User.get(id=user.id)
+    assert stored.username == "renamed"
+    assert stored.password == original_hash
+    assert await stored.roles.all().values_list("id", flat=True) == [role_two.id]
 
 
 @pytest.mark.asyncio

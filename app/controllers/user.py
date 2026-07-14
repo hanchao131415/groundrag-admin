@@ -38,12 +38,13 @@ class UserController(CRUDBase[User, UserCreate, UserUpdate]):
         obj_in: UserUpdate | dict[str, Any],
         using_db: BaseDBAsyncClient | None = None,
     ) -> User:
+        relationship_fields = {"id", "role_ids", "department_ids", "primary_department_id"}
         if isinstance(obj_in, dict):
-            obj_dict = obj_in
+            obj_dict = {key: value for key, value in obj_in.items() if key not in relationship_fields}
         else:
             obj_dict = obj_in.model_dump(
                 exclude_unset=True,
-                exclude={"id", "role_ids", "department_ids", "primary_department_id"},
+                exclude=relationship_fields,
             )
         query = self.model.filter(id=id)
         if using_db is not None:
