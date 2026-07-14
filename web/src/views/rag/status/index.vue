@@ -10,10 +10,23 @@ import ragApi from '@/api/rag'
 defineOptions({ name: 'RAG 状态' })
 
 const loading = ref(true)
+const building = ref(false)
 const status = ref({ ready: false, index_loaded: false, chunk_count: 0, department_count: 0, embedding_model: '', errors: [] })
 let timer = null
 let pollCount = 0
-const MAX_POLL = 30  // ~90 seconds max
+const MAX_POLL = 30
+
+async function buildIndex() {
+  building.value = true
+  try {
+    const res = await ragApi.buildIndex()
+    const d = res.data || {}
+    window.$message?.success('索引构建完成: ' + (d.chunks || 0) + ' 个块')
+    await refresh()
+  } catch (e) {
+    window.$message?.error('构建失败: ' + (e.response?.data?.detail || e.message))
+  } finally { building.value = false }
+}
 
 async function refresh() {
   try {
@@ -37,6 +50,9 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
         <NSpace align="center">
           <NButton size="small" @click="refresh" :loading="loading">
             <TheIcon icon="material-symbols:refresh" :size="16" class="mr-1" />刷新
+          </NButton>
+          <NButton size="small" type="primary" @click="buildIndex" :loading="building" :disabled="building">
+            <TheIcon icon="material-symbols:build" :size="16" class="mr-1" />构建索引
           </NButton>
           <NTag v-if="!status.ready" type="warning" size="small">
             <TheIcon icon="material-symbols:sync" :size="14" class="mr-1" />等待 RAG 就绪中...

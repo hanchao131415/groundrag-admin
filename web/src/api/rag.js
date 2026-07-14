@@ -29,4 +29,8 @@ export default {
 
   // Stats dashboard
   getDashboard: () => request.get('/rag/stats/dashboard'),
+
+  // Index building
+  buildIndex: () => request.post('/rag/index/build'),
+  getIndexInfo: () => request.get('/rag/index/info'),
 }
