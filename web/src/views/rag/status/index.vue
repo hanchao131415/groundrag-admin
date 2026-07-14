@@ -12,13 +12,18 @@ defineOptions({ name: 'RAG 状态' })
 const loading = ref(true)
 const status = ref({ ready: false, index_loaded: false, chunk_count: 0, department_count: 0, embedding_model: '', errors: [] })
 let timer = null
+let pollCount = 0
+const MAX_POLL = 30  // ~90 seconds max
 
 async function refresh() {
   try {
     const res = await ragApi.getRagStatus()
     status.value = res.data || status.value
   } catch (e) { /* status endpoint is public */ }
-  finally { loading.value = false }
+  finally { loading.value = false; pollCount++ }
+  if (status.value.ready || pollCount >= MAX_POLL) {
+    if (timer) { clearInterval(timer); timer = null }
+  }
 }
 
 onMounted(() => { refresh(); timer = setInterval(refresh, 3000) })

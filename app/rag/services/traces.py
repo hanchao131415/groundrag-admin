@@ -73,28 +73,29 @@ async def get_trace(trace_id: str) -> Optional[Dict[str, Any]]:
 
 
 async def trace_stats() -> Dict[str, Any]:
-    """Aggregate statistics from the database."""
-    total = await RAGQueryLog.all().count()
-    if total == 0:
+    """Aggregate statistics from the database (raw SQL for compatibility)."""
+    from tortoise import Tortoise
+    conn = Tortoise.get_connection("sqlite")
+    rows = await conn.execute_query("""
+        SELECT count(*) as total,
+               SUM(CASE WHEN status='succeeded' THEN 1 ELSE 0 END) as ok,
+               SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) as failed,
+               COALESCE(AVG(duration_ms),0) as avg_ms,
+               COALESCE(SUM(estimated_cost),0) as total_cost,
+               COALESCE(SUM(input_tokens),0) as total_in,
+               COALESCE(SUM(output_tokens),0) as total_out
+        FROM rag_query_log
+    """)
+    r = rows[1][0] if rows[1] else None
+    if r is None or not r["total"]:
         return {"total": 0}
-
-    succeeded = await RAGQueryLog.filter(status=RAGQueryStatus.SUCCEEDED).count()
-    failed = await RAGQueryLog.filter(status=RAGQueryStatus.FAILED).count()
-
-    agg = await RAGQueryLog.annotate().aggregate(
-        avg_ms=Avg("duration_ms"),
-        total_cost=Sum("estimated_cost"),
-        total_input=Sum("input_tokens"),
-        total_output=Sum("output_tokens"),
-    )
-
     return {
-        "total": total,
-        "ok": succeeded,
-        "error": failed,
-        "avg_duration_ms": round(agg.get("avg_ms") or 0, 1),
-        "total_cost_usd": round(float(agg.get("total_cost") or 0), 6),
-        "total_tokens": (agg.get("total_input") or 0) + (agg.get("total_output") or 0),
+        "total": r["total"],
+        "ok": r["ok"] or 0,
+        "error": r["failed"] or 0,
+        "avg_duration_ms": round(r["avg_ms"] or 0, 1),
+        "total_cost_usd": round(float(r["total_cost"] or 0), 6),
+        "total_tokens": (r["total_in"] or 0) + (r["total_out"] or 0),
     }
 
 
