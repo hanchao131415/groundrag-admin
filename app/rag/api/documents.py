@@ -7,15 +7,17 @@ from app.core.dependency import DependAuth, DependPermission
 from app.models import User
 from app.rag.schemas.documents import DocumentCreate, DocumentPage, DocumentRead, DocumentUpdate
 from app.rag.services.documents import DocumentService
+from app.schemas.base import Success
 
 
 router = APIRouter(dependencies=[DependPermission])
 DATA_DIR = Path("data/docs")
 
 
-@router.get("", response_model=DocumentPage, summary="List document metadata")
-async def list_documents(page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100), current_user: User = DependAuth) -> DocumentPage:
-    return await DocumentService.list(current_user, page=page, page_size=page_size)
+@router.get("", summary="List document metadata")
+async def list_documents(page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100), current_user: User = DependAuth):
+    result = await DocumentService.list(current_user, page=page, page_size=page_size)
+    return Success(data=result.model_dump())
 
 
 @router.post("", response_model=DocumentRead, summary="Create document metadata draft")
