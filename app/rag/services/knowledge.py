@@ -49,16 +49,28 @@ class KnowledgeBaseService:
             raise _database_error() from exc
 
     @staticmethod
-    async def _serialize(knowledge_base: KnowledgeBase) -> KnowledgeBaseRead:
-        department_ids = await KnowledgeBaseDepartment.filter(
-            knowledge_base_id=knowledge_base.id
-        ).order_by("dept_id").values_list("dept_id", flat=True)
+    async def _serialize(
+        knowledge_base: KnowledgeBase,
+        scope: DepartmentScope,
+        connection: BaseDBAsyncClient | None = None,
+        department_ids: Sequence[int] | None = None,
+    ) -> KnowledgeBaseRead:
+        if department_ids is None:
+            links = KnowledgeBaseDepartment.filter(knowledge_base_id=knowledge_base.id)
+            if connection is not None:
+                links = links.using_db(connection)
+            department_ids = await links.values_list("dept_id", flat=True)
+        visible_department_ids = sorted(
+            department_ids
+            if scope.unrestricted
+            else set(department_ids).intersection(scope.department_ids)
+        )
         return KnowledgeBaseRead(
             id=knowledge_base.id,
             name=knowledge_base.name,
             description=knowledge_base.description,
             is_enabled=knowledge_base.is_enabled,
-            department_ids=list(department_ids),
+            department_ids=visible_department_ids,
             created_at=knowledge_base.created_at,
             updated_at=knowledge_base.updated_at,
         )
@@ -76,7 +88,9 @@ class KnowledgeBaseService:
 
     @staticmethod
     def _require_all(scope: DepartmentScope, department_ids: Sequence[int]) -> None:
-        if not scope.unrestricted and not set(department_ids).issubset(scope.department_ids):
+        if not scope.unrestricted and (
+            not department_ids or not set(department_ids).issubset(scope.department_ids)
+        ):
             raise _not_found()
 
     @classmethod
@@ -86,7 +100,21 @@ class KnowledgeBaseService:
         try:
             total = await queryset.count()
             rows = await queryset.order_by("-id").offset((page - 1) * page_size).limit(page_size)
-            items = [await cls._serialize(row) for row in rows]
+            row_ids = [row.id for row in rows]
+            links = await KnowledgeBaseDepartment.filter(
+                knowledge_base_id__in=row_ids
+            ).values_list("knowledge_base_id", "dept_id")
+            department_ids_by_knowledge_base: dict[int, list[int]] = {row_id: [] for row_id in row_ids}
+            for knowledge_base_id, department_id in links:
+                department_ids_by_knowledge_base[knowledge_base_id].append(department_id)
+            items = [
+                await cls._serialize(
+                    row,
+                    scope,
+                    department_ids=department_ids_by_knowledge_base[row.id],
+                )
+                for row in rows
+            ]
         except DATABASE_EXCEPTIONS as exc:
             raise _database_error() from exc
         return KnowledgeBasePage(items=items, total=total, page=page, page_size=page_size)
@@ -100,7 +128,7 @@ class KnowledgeBaseService:
             ).first()
             if knowledge_base is None:
                 raise _not_found()
-            return await cls._serialize(knowledge_base)
+            return await cls._serialize(knowledge_base, scope)
         except DATABASE_EXCEPTIONS as exc:
             raise _database_error() from exc
 
@@ -123,14 +151,12 @@ class KnowledgeBaseService:
                     ],
                     using_db=connection,
                 )
+                result = await cls._serialize(knowledge_base, scope, connection)
         except HTTPException:
             raise
         except DATABASE_EXCEPTIONS as exc:
             raise _database_error() from exc
-        try:
-            return await cls._serialize(knowledge_base)
-        except DATABASE_EXCEPTIONS as exc:
-            raise _database_error() from exc
+        return result
 
     @classmethod
     async def update(
@@ -162,14 +188,12 @@ class KnowledgeBaseService:
                     ],
                     using_db=connection,
                 )
+                result = await cls._serialize(knowledge_base, scope, connection)
         except HTTPException:
             raise
         except DATABASE_EXCEPTIONS as exc:
             raise _database_error() from exc
-        try:
-            return await cls._serialize(knowledge_base)
-        except DATABASE_EXCEPTIONS as exc:
-            raise _database_error() from exc
+        return result
 
     @classmethod
     async def delete(cls, user: User, knowledge_base_id: int) -> None:

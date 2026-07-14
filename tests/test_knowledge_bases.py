@@ -95,9 +95,11 @@ async def test_scoped_list_and_detail_only_return_intersecting_active_rows(datab
 
     assert page.total == 2
     assert [item.id for item in page.items] == [shared.id, visible.id]
-    assert (await KnowledgeBaseService.detail(user, shared.id)).department_ids == sorted(
-        [visible_department.id, hidden_department.id]
-    )
+    assert (await KnowledgeBaseService.detail(user, shared.id)).department_ids == [visible_department.id]
+    assert {item.id: item.department_ids for item in page.items} == {
+        shared.id: [visible_department.id],
+        visible.id: [visible_department.id],
+    }
     for knowledge_base_id in (hidden.id, deleted.id, 999999):
         with pytest.raises(HTTPException) as exc_info:
             await KnowledgeBaseService.detail(user, knowledge_base_id)
@@ -161,6 +163,29 @@ async def test_update_requires_all_existing_and_replacement_departments(database
     )
     assert updated.name == "changed"
     assert updated.department_ids == [new_managed.id]
+
+
+@pytest.mark.asyncio
+async def test_restricted_user_cannot_update_or_delete_orphan_knowledge_base(database) -> None:
+    department = await Dept.create(name="orphan-scope")
+    user = await make_user("orphan-user", department)
+    root = await make_user("orphan-root", superuser=True)
+    orphan = await KnowledgeBase.create(name="orphan")
+
+    with pytest.raises(HTTPException) as update_exc:
+        await KnowledgeBaseService.update(
+            user,
+            orphan.id,
+            KnowledgeBaseUpdate(name="claimed", department_ids=[department.id]),
+        )
+    assert_not_found(update_exc)
+
+    with pytest.raises(HTTPException) as delete_exc:
+        await KnowledgeBaseService.delete(user, orphan.id)
+    assert_not_found(delete_exc)
+
+    await KnowledgeBaseService.delete(root, orphan.id)
+    assert (await KnowledgeBase.get(id=orphan.id)).is_deleted
 
 
 @pytest.mark.asyncio
@@ -294,6 +319,93 @@ async def test_list_paginates_with_stable_metadata_and_offset(database) -> None:
     assert page.total == 5
     assert page.page == 2
     assert page.page_size == 2
+
+
+@pytest.mark.asyncio
+async def test_list_loads_department_links_in_constant_queries(database, monkeypatch) -> None:
+    department = await Dept.create(name="query-count")
+    user = await make_user("query-user", department)
+    for index in range(8):
+        await make_knowledge_base(f"query-{index}", department)
+
+    connection = Tortoise.get_connection("sqlite")
+    original_execute_query = connection.execute_query
+    query_count = 0
+
+    async def count_query(*args, **kwargs):
+        nonlocal query_count
+        query_count += 1
+        return await original_execute_query(*args, **kwargs)
+
+    monkeypatch.setattr(connection, "execute_query", count_query)
+
+    page = await KnowledgeBaseService.list(user, page=1, page_size=8)
+
+    assert len(page.items) == 8
+    assert query_count <= 4
+
+
+@pytest.mark.asyncio
+async def test_superuser_reads_all_shared_department_relationships(database) -> None:
+    first = await Dept.create(name="read-all-first")
+    second = await Dept.create(name="read-all-second")
+    root = await make_user("read-all-root", superuser=True)
+    shared = await make_knowledge_base("read-all-shared", first, second)
+
+    detail = await KnowledgeBaseService.detail(root, shared.id)
+    page = await KnowledgeBaseService.list(root, page=1, page_size=20)
+
+    assert detail.department_ids == [first.id, second.id]
+    assert page.items[0].department_ids == [first.id, second.id]
+
+
+@pytest.mark.asyncio
+async def test_update_rolls_back_when_response_relationship_read_fails(database, monkeypatch) -> None:
+    old_department = await Dept.create(name="response-old")
+    new_department = await Dept.create(name="response-new")
+    user = await make_user("response-user", old_department, new_department)
+    knowledge_base = await make_knowledge_base("response-original", old_department)
+
+    async def fail_serialize(*args, **kwargs):
+        raise OperationalError("response relationship read failed")
+
+    monkeypatch.setattr(KnowledgeBaseService, "_serialize", fail_serialize)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await KnowledgeBaseService.update(
+            user,
+            knowledge_base.id,
+            KnowledgeBaseUpdate(name="response-changed", department_ids=[new_department.id]),
+        )
+
+    assert exc_info.value.status_code == 500
+    assert exc_info.value.detail == "DATABASE_ERROR"
+    persisted = await KnowledgeBase.get(id=knowledge_base.id)
+    assert persisted.name == "response-original"
+    assert await KnowledgeBaseDepartment.filter(knowledge_base_id=knowledge_base.id).values_list(
+        "dept_id", flat=True
+    ) == [old_department.id]
+
+
+@pytest.mark.asyncio
+async def test_create_rolls_back_when_response_relationship_read_fails(database, monkeypatch) -> None:
+    department = await Dept.create(name="create-response")
+    user = await make_user("create-response", department)
+
+    async def fail_serialize(*args, **kwargs):
+        raise OperationalError("response relationship read failed")
+
+    monkeypatch.setattr(KnowledgeBaseService, "_serialize", fail_serialize)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await KnowledgeBaseService.create(
+            user,
+            KnowledgeBaseCreate(name="create-response-fail", department_ids=[department.id]),
+        )
+
+    assert exc_info.value.status_code == 500
+    assert exc_info.value.detail == "DATABASE_ERROR"
+    assert not await KnowledgeBase.filter(name="create-response-fail").exists()
 
 
 @pytest.mark.asyncio
