@@ -27,7 +27,7 @@ async function refresh() {
     pagination.value.itemCount = tRes.data?.total || 0
     if (sRes.data) stats.value = sRes.data
   } catch (e) {
-    // traces may be empty
+    window.$message?.error('加载追踪数据失败')
   } finally {
     loading.value = false
   }

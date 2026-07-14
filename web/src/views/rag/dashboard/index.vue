@@ -15,7 +15,7 @@ const data = ref(null)
 async function refresh() {
   loading.value = true
   try { const res = await ragApi.getDashboard(); data.value = res.data }
-  catch (e) { /* empty */ }
+  catch (e) { window.$message?.error('加载失败: ' + (e.response?.data?.detail || e.message)) }
   finally { loading.value = false }
 }
 

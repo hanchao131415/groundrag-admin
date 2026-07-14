@@ -160,10 +160,10 @@ const columns = [
       </template>
       <template #tableHeader>
         <NSpace>
-          <NButton type="primary" @click="uploadVisible = true">
+          <NButton type="primary" @click="uploadVisible = true" v-permission="['rag-documents:create']">
             <TheIcon icon="material-symbols:upload" :size="18" class="mr-1" />上传文件
           </NButton>
-          <NButton type="warning" :loading="building" @click="buildIndex">
+          <NButton type="warning" :loading="building" @click="buildIndex" v-permission="['rag-indexing:create']">
             <TheIcon icon="material-symbols:build" :size="18" class="mr-1" />构建索引
           </NButton>
         </NSpace>

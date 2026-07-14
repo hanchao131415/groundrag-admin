@@ -18,6 +18,7 @@ defineOptions({ name: '知识库管理' })
 const $table = ref(null)
 const queryItems = ref({})
 const deptOptions = ref([])
+const deptMap = ref({})
 
 const {
   modalVisible,
@@ -41,7 +42,9 @@ const {
 onMounted(() => {
   $table.value?.handleSearch()
   api.getDepts().then((res) => {
-    deptOptions.value = (res.data || []).map((d) => ({ label: d.name, value: d.id }))
+    const depts = res.data || []
+    deptOptions.value = depts.map((d) => ({ label: d.name, value: d.id }))
+    depts.forEach(d => { deptMap.value[d.id] = d.name })
   })
 })
 
@@ -65,7 +68,7 @@ const columns = [
     key: 'department_ids',
     width: 200,
     align: 'center',
-    render: (row) => (row.department_ids || []).join(', ') || '—',
+    render: (row) => (row.department_ids || []).map(id => deptMap.value[id] || id).join(', ') || '—',
   },
   {
     title: '操作',
