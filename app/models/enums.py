@@ -17,3 +17,22 @@ class MethodType(StrEnum):
     PUT = "PUT"
     DELETE = "DELETE"
     PATCH = "PATCH"
+
+
+class DocumentStatus(StrEnum):
+    PENDING_UPLOAD = "pending_upload"
+    READY = "ready"
+    FAILED = "failed"
+
+
+class IndexJobState(StrEnum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+
+
+class RAGQueryStatus(StrEnum):
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    REJECTED = "rejected"
