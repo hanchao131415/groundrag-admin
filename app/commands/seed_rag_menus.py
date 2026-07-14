@@ -5,15 +5,17 @@ from tortoise import Tortoise
 from app.settings import TORTOISE_ORM
 
 
+# (name, path=url_route, component=vue_dir, parent_path, icon, order)
+# path: the URL users visit; component: dir under /src/views/ with index.vue
 RAG_MENUS = [
-    ("知识管理", "/rag", "", "", "mdi:book-open-page-variant-outline", 10),
-    ("统计仪表板", "dashboard", "/rag-dashboard", "/rag", "mdi:view-dashboard-outline", 1),
-    ("智能问答", "chat", "/rag-chat", "/rag", "mdi:robot-outline", 2),
-    ("知识搜索", "search", "/rag-search", "/rag", "mdi:file-search-outline", 3),
-    ("知识库管理", "knowledge", "/rag-knowledge", "/rag", "mdi:database-cog-outline", 4),
-    ("文档管理", "documents", "/rag-documents", "/rag", "mdi:file-document-outline", 5),
-    ("查询追踪", "traces", "/rag-traces", "/rag", "mdi:timeline-text-outline", 6),
-    ("RAG状态", "status", "/rag-status", "/rag", "mdi:chart-bar", 7),
+    ("知识管理", "", "", "", "mdi:book-open-page-variant-outline", 10),
+    ("统计仪表板", "/rag-dashboard", "/rag/dashboard", "", "mdi:view-dashboard-outline", 1),
+    ("智能问答", "/rag-chat", "/rag/chat", "", "mdi:robot-outline", 2),
+    ("知识搜索", "/rag-search", "/rag/search", "", "mdi:file-search-outline", 3),
+    ("知识库管理", "/rag-knowledge", "/rag/knowledge", "", "mdi:database-cog-outline", 4),
+    ("文档管理", "/rag-documents", "/rag/documents", "", "mdi:file-document-outline", 5),
+    ("查询追踪", "/rag-traces", "/rag/traces", "", "mdi:timeline-text-outline", 6),
+    ("RAG状态", "/rag-status", "/rag/status", "", "mdi:chart-bar", 7),
 ]
 
 RAG_APIS = [
