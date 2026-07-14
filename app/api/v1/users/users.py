@@ -2,8 +2,8 @@ import logging
 
 from fastapi import APIRouter, Query
 from tortoise.expressions import Q
+from tortoise.transactions import in_transaction
 
-from app.controllers.dept import dept_controller
 from app.controllers.user import user_controller
 from app.schemas.base import Fail, Success, SuccessExtra
 from app.schemas.users import *
@@ -27,50 +27,53 @@ async def list_user(
     if email:
         q &= Q(email__contains=email)
     if dept_id is not None:
-        q &= Q(dept_id=dept_id)
-    total, user_objs = await user_controller.list(page=page, page_size=page_size, search=q)
-    data = [await obj.to_dict(m2m=True, exclude_fields=["password"]) for obj in user_objs]
-    for item in data:
-        dept_id = item.pop("dept_id", None)
-        item["dept"] = await (await dept_controller.get(id=dept_id)).to_dict() if dept_id else {}
-
+        q &= Q(user_departments__dept_id=dept_id)
+    query = user_controller.model.filter(q).distinct()
+    total = await query.count()
+    user_objs = await query.offset((page - 1) * page_size).limit(page_size)
+    data = [await user_controller.serialize_user(obj) for obj in user_objs]
     return SuccessExtra(data=data, total=total, page=page, page_size=page_size)
 
 
 @router.get("/get", summary="查看用户")
-async def get_user(
-    user_id: int = Query(..., description="用户ID"),
-):
+async def get_user(user_id: int = Query(..., description="用户ID")):
     user_obj = await user_controller.get(id=user_id)
-    user_dict = await user_obj.to_dict(exclude_fields=["password"])
-    return Success(data=user_dict)
+    return Success(data=await user_controller.serialize_user(user_obj))
 
 
 @router.post("/create", summary="创建用户")
-async def create_user(
-    user_in: UserCreate,
-):
+async def create_user(user_in: UserCreate):
     user = await user_controller.get_by_email(user_in.email)
     if user:
         return Fail(code=400, msg="The user with this email already exists in the system.")
-    new_user = await user_controller.create_user(obj_in=user_in)
-    await user_controller.update_roles(new_user, user_in.role_ids)
+    async with in_transaction() as connection:
+        new_user = await user_controller.create_user(obj_in=user_in, using_db=connection)
+        await user_controller.update_roles(new_user, user_in.role_ids, using_db=connection)
+        await user_controller.replace_departments(
+            new_user,
+            user_in.department_ids,
+            user_in.primary_department_id,
+            using_db=connection,
+        )
     return Success(msg="Created Successfully")
 
 
 @router.post("/update", summary="更新用户")
-async def update_user(
-    user_in: UserUpdate,
-):
-    user = await user_controller.update(id=user_in.id, obj_in=user_in)
-    await user_controller.update_roles(user, user_in.role_ids)
+async def update_user(user_in: UserUpdate):
+    async with in_transaction() as connection:
+        user = await user_controller.update(id=user_in.id, obj_in=user_in, using_db=connection)
+        await user_controller.update_roles(user, user_in.role_ids, using_db=connection)
+        await user_controller.replace_departments(
+            user,
+            user_in.department_ids,
+            user_in.primary_department_id,
+            using_db=connection,
+        )
     return Success(msg="Updated Successfully")
 
 
 @router.delete("/delete", summary="删除用户")
-async def delete_user(
-    user_id: int = Query(..., description="用户ID"),
-):
+async def delete_user(user_id: int = Query(..., description="用户ID")):
     await user_controller.remove(id=user_id)
     return Success(msg="Deleted Successfully")
 

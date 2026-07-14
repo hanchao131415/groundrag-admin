@@ -1,16 +1,16 @@
 from datetime import datetime
-from typing import List, Optional
+from typing import Any, Optional
 
 from fastapi.exceptions import HTTPException
+from tortoise.backends.base.client import BaseDBAsyncClient
 
 from app.core.crud import CRUDBase
-from app.models.admin import User
+from app.models.admin import Dept, Role, User
+from app.models.rag import UserDepartment
 from app.schemas.login import CredentialsSchema
 from app.schemas.users import ResetPassword, UserCreate, UserUpdate
 from app.utils.password import get_password_hash, verify_password
 from app.utils.password_policy import validate_strong_password
-
-from .role import role_controller
 
 
 class UserController(CRUDBase[User, UserCreate, UserUpdate]):
@@ -23,9 +23,34 @@ class UserController(CRUDBase[User, UserCreate, UserUpdate]):
     async def get_by_username(self, username: str) -> Optional[User]:
         return await self.model.filter(username=username).first()
 
-    async def create_user(self, obj_in: UserCreate) -> User:
-        obj_in.password = get_password_hash(password=obj_in.password)
-        obj = await self.create(obj_in)
+    async def create_user(
+        self, obj_in: UserCreate, using_db: BaseDBAsyncClient | None = None
+    ) -> User:
+        obj_dict = obj_in.create_dict()
+        obj_dict["password"] = get_password_hash(password=obj_in.password)
+        obj = self.model(**obj_dict)
+        await obj.save(using_db=using_db)
+        return obj
+
+    async def update(
+        self,
+        id: int,
+        obj_in: UserUpdate | dict[str, Any],
+        using_db: BaseDBAsyncClient | None = None,
+    ) -> User:
+        if isinstance(obj_in, dict):
+            obj_dict = obj_in
+        else:
+            obj_dict = obj_in.model_dump(
+                exclude_unset=True,
+                exclude={"id", "role_ids", "department_ids", "primary_department_id"},
+            )
+        query = self.model.filter(id=id)
+        if using_db is not None:
+            query = query.using_db(using_db)
+        obj = await query.get()
+        obj.update_from_dict(obj_dict)
+        await obj.save(using_db=using_db)
         return obj
 
     async def update_last_login(self, id: int) -> None:
@@ -44,11 +69,66 @@ class UserController(CRUDBase[User, UserCreate, UserUpdate]):
             raise HTTPException(status_code=400, detail="用户已被禁用")
         return user
 
-    async def update_roles(self, user: User, role_ids: List[int]) -> None:
-        await user.roles.clear()
-        for role_id in role_ids:
-            role_obj = await role_controller.get(id=role_id)
-            await user.roles.add(role_obj)
+    async def update_roles(
+        self,
+        user: User,
+        role_ids: list[int],
+        using_db: BaseDBAsyncClient | None = None,
+    ) -> None:
+        query = Role.filter(id__in=role_ids)
+        if using_db is not None:
+            query = query.using_db(using_db)
+        roles = await query.all()
+        if {role.id for role in roles} != set(role_ids):
+            raise ValueError("one or more roles do not exist")
+        await user.roles.clear(using_db=using_db)
+        if roles:
+            await user.roles.add(*roles, using_db=using_db)
+
+    async def replace_departments(
+        self,
+        user: User,
+        department_ids: list[int],
+        primary_department_id: int | None,
+        using_db: BaseDBAsyncClient | None = None,
+    ) -> None:
+        departments = []
+        if department_ids:
+            query = Dept.filter(id__in=department_ids, is_deleted=False)
+            if using_db is not None:
+                query = query.using_db(using_db)
+            departments = await query.all()
+            if {department.id for department in departments} != set(department_ids):
+                raise ValueError("one or more departments do not exist or are deleted")
+
+        links_query = UserDepartment.filter(user_id=user.id)
+        if using_db is not None:
+            links_query = links_query.using_db(using_db)
+        await links_query.delete()
+        links = [
+            UserDepartment(
+                user_id=user.id,
+                dept_id=department.id,
+                is_primary=department.id == primary_department_id,
+            )
+            for department in departments
+        ]
+        if links:
+            await UserDepartment.bulk_create(links, using_db=using_db)
+
+    async def serialize_user(self, user: User) -> dict[str, Any]:
+        data = await user.to_dict(m2m=True, exclude_fields=["password"])
+        links = await user.user_departments.all().prefetch_related("dept")
+        departments = [
+            {"id": link.dept_id, "name": link.dept.name, "is_primary": link.is_primary}
+            for link in links
+        ]
+        data["department_ids"] = [department["id"] for department in departments]
+        data["primary_department_id"] = next(
+            (department["id"] for department in departments if department["is_primary"]), None
+        )
+        data["departments"] = departments
+        return data
 
     async def reset_password(self, reset_in: ResetPassword) -> None:
         user_obj = await self.get(id=reset_in.user_id)

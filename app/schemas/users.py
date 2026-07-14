@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import List, Optional
+from typing import Optional
 
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
@@ -18,27 +18,41 @@ class BaseUser(BaseModel):
     roles: Optional[list] = []
 
 
-class UserCreate(BaseModel):
+class DepartmentAssignmentMixin(BaseModel):
+    department_ids: list[int] = Field(default_factory=list)
+    primary_department_id: int | None = None
+
+    @model_validator(mode="after")
+    def validate_department_assignment(self) -> "DepartmentAssignmentMixin":
+        if len(self.department_ids) != len(set(self.department_ids)):
+            raise ValueError("department_ids must not contain duplicate values")
+        if self.primary_department_id is not None and self.primary_department_id not in self.department_ids:
+            raise ValueError("primary_department_id must be included in department_ids")
+        return self
+
+
+class UserCreate(DepartmentAssignmentMixin):
     email: EmailStr = Field(example="admin@qq.com")
     username: str = Field(example="admin")
     password: str = Field(example="123456")
     is_active: Optional[bool] = True
     is_superuser: Optional[bool] = False
-    role_ids: Optional[List[int]] = []
-    dept_id: Optional[int] = Field(0, description="部门ID")
+    role_ids: list[int] = Field(default_factory=list)
 
     def create_dict(self):
-        return self.model_dump(exclude_unset=True, exclude={"role_ids"})
+        return self.model_dump(
+            exclude_unset=True,
+            exclude={"role_ids", "department_ids", "primary_department_id"},
+        )
 
 
-class UserUpdate(BaseModel):
+class UserUpdate(DepartmentAssignmentMixin):
     id: int
     email: EmailStr
     username: str
     is_active: Optional[bool] = True
     is_superuser: Optional[bool] = False
-    role_ids: Optional[List[int]] = []
-    dept_id: Optional[int] = 0
+    role_ids: list[int] = Field(default_factory=list)
 
 
 class UpdatePassword(BaseModel):
