@@ -73,73 +73,73 @@ class RAGRuntime:
     async def initialize(self) -> None:
         """Eagerly initialize all RAG modules. Failures are collected, not raised."""
         self._errors.clear()
-        logger.info("=== RAG 初始化开始 ===")
+        _log("=== RAG 初始化开始 ===")
 
-        logger.info("[1/6] 加载文档处理模块...")
+        _log("[1/6] 加载文档处理模块...")
         try:
             self._init_data_prep()
-            logger.info("  ✓ 文档处理模块就绪")
+            _log("  ✓ 文档处理模块就绪")
         except Exception as exc:
             msg = f"文档处理模块: {_short_error(exc)}"
-            logger.warning("  ✗ %s", msg)
+            _log("  ✗ %s", msg, level="warning")
             self._errors.append(msg)
 
-        logger.info("[2/6] 加载嵌入模型 + FAISS 索引...")
+        _log("[2/6] 加载嵌入模型 + FAISS 索引...")
         try:
             self._init_index()
             if self._index and self._index.vectorstore:
-                logger.info("  ✓ 索引已加载，向量数: %s", self._index.vectorstore.index.ntotal)
+                _log("  ✓ 索引已加载，向量数: %s", self._index.vectorstore.index.ntotal)
             else:
-                logger.info("  - 索引文件不存在，将在首次构建时创建")
+                _log("  - 索引文件不存在，将在首次构建时创建")
         except Exception as exc:
             msg = f"索引/嵌入模块: {_short_error(exc)}"
-            logger.warning("  ✗ %s", msg)
+            _log("  ✗ %s", msg, level="warning")
             self._errors.append(msg)
 
-        logger.info("[3/6] 初始化追踪器...")
+        _log("[3/6] 初始化追踪器...")
         try:
             self._init_tracer()
-            logger.info("  ✓ 追踪器就绪")
+            _log("  ✓ 追踪器就绪")
         except Exception as exc:
             msg = f"追踪模块: {_short_error(exc)}"
-            logger.warning("  ✗ %s", msg)
+            _log("  ✗ %s", msg, level="warning")
             self._errors.append(msg)
 
-        logger.info("[4/6] 初始化缓存...")
+        _log("[4/6] 初始化缓存...")
         try:
             self._init_cache()
-            logger.info("  ✓ 缓存就绪")
+            _log("  ✓ 缓存就绪")
         except Exception as exc:
             msg = f"缓存模块: {_short_error(exc)}"
-            logger.warning("  ✗ %s", msg)
+            _log("  ✗ %s", msg, level="warning")
             self._errors.append(msg)
 
         if self._index is not None and self._index.vectorstore is not None:
-            logger.info("[5/6] 构建检索模块（混合检索 + 部门索引）...")
+            _log("[5/6] 构建检索模块（混合检索 + 部门索引）...")
             try:
                 self._init_retrieval()
                 dept_count = len(self._retrieval.dept_indexes) if self._retrieval and self._retrieval.dept_indexes else 0
-                logger.info("  ✓ 检索模块就绪，部门索引: %s 个", dept_count)
+                _log("  ✓ 检索模块就绪，部门索引: %s 个", dept_count)
             except Exception as exc:
                 msg = f"检索模块: {_short_error(exc)}"
-                logger.warning("  ✗ %s", msg)
+                _log("  ✗ %s", msg, level="warning")
                 self._errors.append(msg)
         else:
-            logger.info("[5/6] 跳过检索模块（索引未加载）")
+            _log("[5/6] 跳过检索模块（索引未加载）")
 
-        logger.info("[6/6] 连接 LLM 生成模块...")
+        _log("[6/6] 连接 LLM 生成模块...")
         try:
             self._init_generation()
-            logger.info("  ✓ LLM 生成模块就绪（供应商: %s, 模型: %s）", self._config.llm_provider, self._config.llm_model)
+            _log("  ✓ LLM 生成模块就绪（供应商: %s, 模型: %s）", self._config.llm_provider, self._config.llm_model)
         except Exception as exc:
             msg = f"生成模块: {_short_error(exc)}"
-            logger.warning("  ✗ %s", msg)
+            _log("  ✗ %s", msg, level="warning")
             self._errors.append(msg)
 
         ok = 6 - len(self._errors)
-        logger.info("=== RAG 初始化完成: %s/6 模块就绪, %s 个错误 ===", ok, len(self._errors))
+        _log("=== RAG 初始化完成: %s/6 模块就绪, %s 个错误 ===", ok, len(self._errors))
         if self._errors:
-            logger.warning("  错误详情: %s", self._errors)
+            _log("  错误详情: %s", self._errors, level="warning")
 
     def _init_data_prep(self) -> None:
         from app.rag.modules.data_preparation import DataPreparationModule
@@ -457,6 +457,17 @@ class RAGRuntime:
             )
         except Exception:
             logger.warning("Failed to write query log to database", exc_info=True)
+
+
+def _log(fmt: str, *args, level: str = "info") -> None:
+    """Output to both stdout and logger for visibility in background tasks."""
+    msg = fmt % args if args else fmt
+    # Print for terminal visibility (background tasks often bypass logger handlers)
+    prefix = "RAG  " if level == "info" else "RAG⚠ "
+    print(f"{prefix}{msg}", flush=True)
+    # Also write to logger for file persistence
+    log_func = logger.warning if level == "warning" else logger.info
+    log_func(msg)
 
 
 def _short_error(exc: Exception) -> str:
