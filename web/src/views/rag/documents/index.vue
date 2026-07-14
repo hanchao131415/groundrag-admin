@@ -1,5 +1,5 @@
 <script setup>
-import { h, onMounted, ref } from 'vue'
+import { h, onMounted, ref, watch } from 'vue'
 import { NButton, NForm, NFormItem, NInput, NInputNumber, NModal, NPopconfirm, NSelect, NSpace, NTag, NText, NUpload, useMessage } from 'naive-ui'
 
 import CommonPage from '@/components/page/CommonPage.vue'
@@ -56,12 +56,29 @@ onMounted(() => {
   $table.value?.handleSearch()
   ragApi.getKnowledgeBases({ page_size: 200 }).then((res) => {
     const items = res.data?.items || []
+    // Store full KB objects with department_ids for filtering
+    _kbList.value = items
     kbOptions.value = items.map((kb) => ({ label: kb.name, value: kb.id }))
     items.forEach(kb => { kbMap.value[kb.id] = kb.name })
   })
   api.getDepts().then((res) => {
-    deptOptions.value = (res.data || []).filter(d => !d.is_deleted).map((d) => ({ label: d.name, value: d.id }))
+    _allDepts.value = (res.data || []).filter(d => !d.is_deleted).map((d) => ({ label: d.name, value: d.id }))
+    deptOptions.value = [..._allDepts.value]
   })
+})
+
+const _kbList = ref([])
+const _allDepts = ref([])
+
+// When KB changes, filter dept dropdown to only linked departments
+watch(uploadKb, (kbId) => {
+  if (!kbId) { deptOptions.value = [..._allDepts.value]; uploadDept.value = null; return }
+  const kb = _kbList.value.find(k => k.id === kbId)
+  if (!kb || !kb.department_ids?.length) { deptOptions.value = [..._allDepts.value]; return }
+  const allowed = new Set(kb.department_ids)
+  deptOptions.value = _allDepts.value.filter(d => allowed.has(d.value))
+  // Clear selection if current dept not in allowed set
+  if (uploadDept.value && !allowed.has(uploadDept.value)) uploadDept.value = null
 })
 
 const kbMap = ref({})
