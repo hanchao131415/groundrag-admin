@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 
 from fastapi import HTTPException
-from tortoise.expressions import Q
+from tortoise.expressions import Q, RawSQL
 from tortoise.functions import Count
 from tortoise.queryset import QuerySet
 
@@ -54,7 +54,13 @@ class DepartmentScopeService:
     def filter_documents(
         queryset: QuerySet[KnowledgeDocument], scope: DepartmentScope
     ) -> QuerySet[KnowledgeDocument]:
-        queryset = queryset.filter(is_deleted=False, knowledge_base__is_deleted=False)
+        queryset = queryset.filter(
+            is_deleted=False,
+            dept__is_deleted=False,
+            knowledge_base__is_deleted=False,
+            knowledge_base__is_enabled=True,
+            knowledge_base__department_links__dept_id=RawSQL('"knowledge_document"."dept_id"'),
+        ).distinct()
         if scope.unrestricted:
             return queryset
         return queryset.filter(dept_id__in=scope.department_ids)
