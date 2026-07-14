@@ -1,0 +1,375 @@
+"""
+RAG runtime service — manages the lifecycle of all RAG modules.
+
+This is the central coordinator that wires together:
+  - DataPreparationModule   (document loading + chunking)
+  - IndexConstructionModule (FAISS vector index)
+  - RetrievalOptimizationModule (hybrid search, RRF, MMR, RBAC)
+  - Reranker                (cross-encoder reranking)
+  - GenerationIntegrationModule (LLM generation)
+  - CacheService            (answer caching)
+  - Tracer                  (observability)
+
+Design:
+  - Modules are initialized lazily; failures don't block the application.
+  - Management endpoints remain available even when RAG is unavailable.
+  - RAG readiness is reported separately from process health.
+  - Department-scoped retrieval is enforced by the service layer.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Sequence
+
+from app.rag.modules.cache_service import CacheService
+from app.rag.modules.config import DEFAULT_CONFIG
+from app.rag.modules.data_preparation import DataPreparationModule
+from app.rag.modules.generation_integration import GenerationIntegrationModule
+from app.rag.modules.index_construction import IndexConstructionModule
+from app.rag.modules.retrieval_optimization import RetrievalOptimizationModule
+from app.rag.modules.tracer import Tracer
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class RAGStatus:
+    """Snapshot of RAG subsystem health."""
+
+    ready: bool = False
+    embedding_model: Optional[str] = None
+    index_loaded: bool = False
+    chunk_count: int = 0
+    index_path: Optional[str] = None
+    errors: List[str] = field(default_factory=list)
+    department_count: int = 0
+
+
+class RAGRuntime:
+    """Singleton coordinator for the RAG module lifecycle.
+
+    Usage:
+        runtime = RAGRuntime()
+        await runtime.initialize()          # optional eager init
+        status = runtime.status             # readiness check
+        result = await runtime.ask(question, department_ids=[1, 2])
+    """
+
+    def __init__(self, config: Any = None):
+        self._config = config or DEFAULT_CONFIG
+        self._data_prep: Optional[DataPreparationModule] = None
+        self._index: Optional[IndexConstructionModule] = None
+        self._retrieval: Optional[RetrievalOptimizationModule] = None
+        self._reranker: Any = None
+        self._generation: Optional[GenerationIntegrationModule] = None
+        self._cache: Optional[CacheService] = None
+        self._tracer: Optional[Tracer] = None
+        self._errors: List[str] = []
+
+    # ------------------------------------------------------------------
+    # Lifecycle
+    # ------------------------------------------------------------------
+
+    async def initialize(self) -> None:
+        """Eagerly initialize all RAG modules. Failures are collected, not raised."""
+        self._errors.clear()
+
+        try:
+            self._init_data_prep()
+        except Exception as exc:
+            msg = f"data_preparation: {exc}"
+            logger.warning("RAG init failed: %s", msg)
+            self._errors.append(msg)
+
+        try:
+            self._init_index()
+        except Exception as exc:
+            msg = f"index: {exc}"
+            logger.warning("RAG init failed: %s", msg)
+            self._errors.append(msg)
+
+        try:
+            self._init_tracer()
+        except Exception as exc:
+            msg = f"tracer: {exc}"
+            logger.warning("RAG init failed: %s", msg)
+            self._errors.append(msg)
+
+        try:
+            self._init_cache()
+        except Exception as exc:
+            msg = f"cache: {exc}"
+            logger.warning("RAG init failed: %s", msg)
+            self._errors.append(msg)
+
+        if self._index is not None and self._index.vectorstore is not None:
+            try:
+                self._init_retrieval()
+            except Exception as exc:
+                msg = f"retrieval: {exc}"
+                logger.warning("RAG init failed: %s", msg)
+                self._errors.append(msg)
+
+        try:
+            self._init_generation()
+        except Exception as exc:
+            msg = f"generation: {exc}"
+            logger.warning("RAG init failed: %s", msg)
+            self._errors.append(msg)
+
+    def _init_data_prep(self) -> None:
+        self._data_prep = DataPreparationModule(
+            data_path=self._config.data_path,
+            chunk_size=self._config.chunk_size,
+            chunk_overlap=self._config.chunk_overlap,
+        )
+
+    def _init_index(self) -> None:
+        self._index = IndexConstructionModule(
+            model_name=self._config.embedding_model,
+            index_save_path=self._config.index_save_path,
+        )
+        self._index.load_index()
+
+    def _init_retrieval(self) -> None:
+        if self._index is None or self._index.vectorstore is None:
+            return
+        try:
+            from app.rag.modules.reranker import Reranker
+
+            self._reranker = Reranker()
+        except Exception:
+            logger.info("Reranker not available, retrieval will skip rerank step")
+            self._reranker = None
+
+        chunks = self._data_prep.chunks if self._data_prep else []
+        dept_indexes = {}
+        if self._index.vectorstore is not None:
+            try:
+                dept_indexes = self._index.build_department_indexes(self._index.vectorstore)
+            except Exception as exc:
+                logger.warning("Department indexes unavailable: %s", exc)
+
+        self._retrieval = RetrievalOptimizationModule(
+            vectorstore=self._index.vectorstore,
+            chunks=chunks,
+            reranker=self._reranker,
+            config=self._config,
+            dept_indexes=dept_indexes,
+            index_save_dir=self._config.index_save_path,
+        )
+
+    def _init_generation(self) -> None:
+        self._generation = GenerationIntegrationModule(
+            llm_provider=self._config.llm_provider,
+            llm_base_url=self._config.llm_base_url,
+            llm_api_key=self._config.llm_api_key,
+            model_name=self._config.llm_model,
+            temperature=self._config.temperature,
+            max_tokens=self._config.max_tokens,
+        )
+
+    def _init_tracer(self) -> None:
+        self._tracer = Tracer()
+
+    def _init_cache(self) -> None:
+        embeddings = self._index.embeddings if self._index else None
+        self._cache = CacheService(embeddings=embeddings)
+
+    # ------------------------------------------------------------------
+    # Readiness
+    # ------------------------------------------------------------------
+
+    @property
+    def is_ready(self) -> bool:
+        """RAG is ready when index is loaded and retrieval is available."""
+        return (
+            self._index is not None
+            and self._index.vectorstore is not None
+            and self._retrieval is not None
+        )
+
+    @property
+    def status(self) -> RAGStatus:
+        dept_count = 0
+        if self._retrieval is not None and self._retrieval.dept_indexes:
+            dept_count = len(self._retrieval.dept_indexes)
+
+        return RAGStatus(
+            ready=self.is_ready,
+            embedding_model=self._config.embedding_model,
+            index_loaded=self._index is not None and self._index.vectorstore is not None,
+            chunk_count=len(self._data_prep.chunks) if self._data_prep else 0,
+            index_path=self._config.index_save_path,
+            errors=list(self._errors),
+            department_count=dept_count,
+        )
+
+    # ------------------------------------------------------------------
+    # Retrieval
+    # ------------------------------------------------------------------
+
+    async def retrieve(
+        self,
+        query: str,
+        *,
+        department_ids: Optional[Sequence[int]] = None,
+        top_k: Optional[int] = None,
+    ) -> List[Dict[str, Any]]:
+        """Department-scoped document retrieval.
+
+        Returns a list of dicts with keys: content, source, score, department.
+        """
+        if not self.is_ready:
+            raise RuntimeError("RAG runtime is not ready")
+
+        k = top_k or self._config.top_k
+
+        if department_ids is not None and self._retrieval is not None:
+            results = self._retrieval.permission_aware_search(
+                query, department_ids=list(department_ids), k=k
+            )
+        elif self._retrieval is not None:
+            results = self._retrieval.hybrid_search(query, k=k)
+        else:
+            results = []
+
+        return [
+            {
+                "content": doc.page_content,
+                "source": doc.metadata.get("source", ""),
+                "score": doc.metadata.get("score", None),
+                "department": doc.metadata.get("department", ""),
+            }
+            for doc in results
+        ]
+
+    # ------------------------------------------------------------------
+    # Generation
+    # ------------------------------------------------------------------
+
+    async def ask(
+        self,
+        question: str,
+        *,
+        department_ids: Optional[Sequence[int]] = None,
+    ) -> Dict[str, Any]:
+        """Full RAG pipeline: retrieve context + generate answer.
+
+        Returns a dict with: answer, sources, trace_id.
+        """
+        if not self.is_ready:
+            raise RuntimeError("RAG runtime is not ready")
+        if self._generation is None:
+            raise RuntimeError("Generation module is not available")
+
+        trace_id = ""
+        if self._tracer:
+            self._tracer.start()
+            trace_id = self._tracer.trace_id
+
+        try:
+            docs = await self.retrieve(question, department_ids=department_ids)
+            if self._tracer:
+                self._tracer.step("retrieve", input_text=question[:200], output_count=len(docs))
+
+            answer = await self._generate(question, docs)
+            if self._tracer:
+                self._tracer.step("generate", input_text=question[:200])
+                self._tracer.finish("success")
+        except Exception:
+            if self._tracer:
+                self._tracer.finish("error")
+            raise
+
+        return {
+            "answer": answer,
+            "sources": [
+                {"content": d["content"][:300], "source": d["source"], "score": d["score"]}
+                for d in docs
+            ],
+            "trace_id": trace_id,
+        }
+
+    async def _generate(self, question: str, docs: List[Dict[str, Any]]) -> str:
+        if self._generation is None:
+            return ""
+        context = "\n\n".join(d["content"] for d in docs)
+        result = self._generation.generate_answer(question=question, context=context)
+        return str(result)
+
+    # ------------------------------------------------------------------
+    # Cache
+    # ------------------------------------------------------------------
+
+    def cache_lookup(self, question: str, department_ids: Optional[Sequence[int]] = None) -> Optional[str]:
+        if self._cache is None:
+            return None
+        perm_sig = _department_signature(department_ids)
+        return self._cache.lookup(question, perm_sig=perm_sig)
+
+    def cache_store(
+        self,
+        question: str,
+        answer: str,
+        department_ids: Optional[Sequence[int]] = None,
+    ) -> None:
+        if self._cache is None:
+            return
+        perm_sig = _department_signature(department_ids)
+        self._cache.store(question, answer, perm_sig=perm_sig)
+
+    # ------------------------------------------------------------------
+    # Index management
+    # ------------------------------------------------------------------
+
+    async def build_index(self, force: bool = False) -> Dict[str, Any]:
+        """Build or rebuild the FAISS index from source documents.
+
+        Returns index build statistics.
+        """
+        if self._data_prep is None:
+            raise RuntimeError("Data preparation module is not available")
+        if self._index is None:
+            raise RuntimeError("Index module is not available")
+
+        self._data_prep.load_documents()
+        chunks = self._data_prep.chunk_documents()
+
+        if force or self._index.vectorstore is None:
+            self._index.build_vector_index(chunks)
+        else:
+            self._index.build_incremental(chunks)
+
+        self._index.save_index()
+        stats = self._data_prep.get_statistics()
+        self._init_retrieval()
+
+        return {
+            "chunks": stats.get("total_chunks", 0),
+            "documents": stats.get("total_documents", 0),
+            "departments": stats.get("departments", {}),
+            "avg_chunk_size": stats.get("avg_chunk_size", 0),
+        }
+
+    def index_info(self) -> Dict[str, Any]:
+        if self._index is None:
+            return {"loaded": False}
+        return {
+            "loaded": self._index.vectorstore is not None,
+            "path": self._config.index_save_path,
+            "embedding_model": self._config.embedding_model,
+            "chunk_count": len(self._data_prep.chunks) if self._data_prep else 0,
+        }
+
+
+def _department_signature(department_ids: Optional[Sequence[int]]) -> str:
+    if not department_ids:
+        return "all"
+    return ",".join(str(d) for d in sorted(department_ids))
+
+
+# Module-level singleton — initialized during app startup.
+rag_runtime = RAGRuntime()
