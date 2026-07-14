@@ -54,13 +54,17 @@ const {
 
 onMounted(() => {
   $table.value?.handleSearch()
-  ragApi.getKnowledgeBases({ page_size: 100 }).then((res) => {
-    kbOptions.value = (res.data?.items || []).map((kb) => ({ label: kb.name, value: kb.id }))
+  ragApi.getKnowledgeBases({ page_size: 200 }).then((res) => {
+    const items = res.data?.items || []
+    kbOptions.value = items.map((kb) => ({ label: kb.name, value: kb.id }))
+    items.forEach(kb => { kbMap.value[kb.id] = kb.name })
   })
   api.getDepts().then((res) => {
     deptOptions.value = (res.data || []).filter(d => !d.is_deleted).map((d) => ({ label: d.name, value: d.id }))
   })
 })
+
+const kbMap = ref({})
 
 async function doUpload() {
   if (!uploadFileList.value.length) { message.warning('请选择文件'); return }
@@ -91,16 +95,15 @@ function formatSize(bytes) {
 }
 
 const columns = [
-  { title: '文件名', key: 'filename', width: 200, align: 'center', ellipsis: { tooltip: true } },
+  { title: '文件名', key: 'filename', width: 180, align: 'center', ellipsis: { tooltip: true } },
+  { title: '所属知识库', key: 'knowledge_base_id', width: 140, align: 'center',
+    render: (row) => kbMap.value[row.knowledge_base_id] || '-' },
+  { title: '状态', key: 'status', width: 90, align: 'center',
+    render: (row) => h(NTag, { type: statusTypes[row.status] || 'default', size: 'small' }, () => statusLabels[row.status] || row.status) },
+  { title: '类型', key: 'media_type', width: 80, align: 'center' },
+  { title: '大小', key: 'byte_size', width: 80, align: 'center', render: (row) => formatSize(row.byte_size) },
   {
-    title: '状态', key: 'status', width: 100, align: 'center',
-    render: (row) => h(NTag, { type: statusTypes[row.status] || 'default', size: 'small' }, () => statusLabels[row.status] || row.status),
-  },
-  { title: '类型', key: 'media_type', width: 100, align: 'center' },
-  { title: '大小', key: 'byte_size', width: 90, align: 'center', render: (row) => formatSize(row.byte_size) },
-  { title: 'SHA256', key: 'sha256', width: 120, align: 'center', ellipsis: { tooltip: true }, render: (row) => (row.sha256 || '').slice(0, 12) + '...' },
-  {
-    title: '操作', key: 'actions', width: 200, align: 'center',
+    title: '操作', key: 'actions', width: 150, align: 'center',
     render(row) {
       if (row.status !== 'pending_upload') return null
       return [
