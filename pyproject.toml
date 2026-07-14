@@ -5,7 +5,7 @@ description = "GroundRAG administration service"
 authors = [
     { name = "mizhexiaoxiao", email = "mizhexiaoxiao@gmail.com" },
 ]
-requires-python = ">=3.12,<3.13"
+requires-python = ">=3.12,<3.14"
 dependencies = [
     "aerich>=0.8.1,<0.9",
     "aiosqlite>=0.20,<0.22",

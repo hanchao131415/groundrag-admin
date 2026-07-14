@@ -27,13 +27,7 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from app.models import RAGQueryLog
 from app.models.enums import RAGQueryStatus
-from app.rag.modules.cache_service import CacheService
 from app.rag.modules.config import DEFAULT_CONFIG
-from app.rag.modules.data_preparation import DataPreparationModule
-from app.rag.modules.generation_integration import GenerationIntegrationModule
-from app.rag.modules.index_construction import IndexConstructionModule
-from app.rag.modules.retrieval_optimization import RetrievalOptimizationModule
-from app.rag.modules.tracer import Tracer
 
 logger = logging.getLogger(__name__)
 
@@ -124,6 +118,7 @@ class RAGRuntime:
             self._errors.append(msg)
 
     def _init_data_prep(self) -> None:
+        from app.rag.modules.data_preparation import DataPreparationModule
         self._data_prep = DataPreparationModule(
             data_path=self._config.data_path,
             chunk_size=self._config.chunk_size,
@@ -131,6 +126,7 @@ class RAGRuntime:
         )
 
     def _init_index(self) -> None:
+        from app.rag.modules.index_construction import IndexConstructionModule
         self._index = IndexConstructionModule(
             model_name=self._config.embedding_model,
             index_save_path=self._config.index_save_path,
@@ -147,6 +143,8 @@ class RAGRuntime:
         except Exception:
             logger.info("Reranker not available, retrieval will skip rerank step")
             self._reranker = None
+
+        from app.rag.modules.retrieval_optimization import RetrievalOptimizationModule
 
         chunks = self._data_prep.chunks if self._data_prep else []
         dept_indexes = {}
@@ -166,6 +164,7 @@ class RAGRuntime:
         )
 
     def _init_generation(self) -> None:
+        from app.rag.modules.generation_integration import GenerationIntegrationModule
         self._generation = GenerationIntegrationModule(
             llm_provider=self._config.llm_provider,
             llm_base_url=self._config.llm_base_url,
@@ -176,9 +175,11 @@ class RAGRuntime:
         )
 
     def _init_tracer(self) -> None:
+        from app.rag.modules.tracer import Tracer
         self._tracer = Tracer()
 
     def _init_cache(self) -> None:
+        from app.rag.modules.cache_service import CacheService
         embeddings = self._index.embeddings if self._index else None
         self._cache = CacheService(embeddings=embeddings)
 
