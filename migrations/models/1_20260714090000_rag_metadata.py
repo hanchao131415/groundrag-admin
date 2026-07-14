@@ -2,7 +2,8 @@ from tortoise import BaseDBAsyncClient
 
 
 async def upgrade(db: BaseDBAsyncClient) -> str:
-    return r'''CREATE TEMP TABLE IF NOT EXISTS "_orphan_guard" ("valid" INTEGER CHECK ("valid" = 1));
+    return r'''BEGIN IMMEDIATE;
+CREATE TEMP TABLE IF NOT EXISTS "_orphan_guard" ("valid" INTEGER CHECK ("valid" = 1));
 DELETE FROM "_orphan_guard";
 INSERT INTO "_orphan_guard" ("valid")
 SELECT CASE WHEN EXISTS (
@@ -10,20 +11,9 @@ SELECT CASE WHEN EXISTS (
     WHERE u."dept_id" IS NOT NULL AND d."id" IS NULL
 ) THEN 0 ELSE 1 END;
 DROP TABLE "_orphan_guard";
-PRAGMA foreign_keys = OFF;
 
-CREATE TABLE "user_department" (
-    "id" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
-    "user_id" BIGINT NOT NULL REFERENCES "user" ("id") ON DELETE CASCADE,
-    "dept_id" BIGINT NOT NULL REFERENCES "dept" ("id") ON DELETE RESTRICT,
-    "is_primary" INT NOT NULL DEFAULT 0,
-    "created_at" TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE ("user_id", "dept_id")
-);
-INSERT INTO "user_department" ("user_id", "dept_id", "is_primary")
-SELECT "id", "dept_id", 1 FROM "user" WHERE "dept_id" IS NOT NULL;
-
-PRAGMA legacy_alter_table = ON;
+CREATE TEMP TABLE "_user_department_data" AS
+SELECT "id" AS "user_id", "dept_id" FROM "user" WHERE "dept_id" IS NOT NULL;
 CREATE TEMP TABLE "_user_role_data" AS SELECT "user_id", "role_id" FROM "user_role";
 DROP TABLE "user_role";
 ALTER TABLE "user" RENAME TO "_user_with_department";
@@ -65,7 +55,18 @@ CREATE TABLE "user_role" (
 CREATE UNIQUE INDEX "uidx_user_role_user_id_d0bad3" ON "user_role" ("user_id", "role_id");
 INSERT INTO "user_role" ("user_id", "role_id") SELECT "user_id", "role_id" FROM "_user_role_data";
 DROP TABLE "_user_role_data";
-PRAGMA legacy_alter_table = OFF;
+
+CREATE TABLE "user_department" (
+    "id" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+    "user_id" BIGINT NOT NULL REFERENCES "user" ("id") ON DELETE CASCADE,
+    "dept_id" BIGINT NOT NULL REFERENCES "dept" ("id") ON DELETE RESTRICT,
+    "is_primary" INT NOT NULL DEFAULT 0,
+    "created_at" TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE ("user_id", "dept_id")
+);
+INSERT INTO "user_department" ("user_id", "dept_id", "is_primary")
+SELECT "user_id", "dept_id", 1 FROM "_user_department_data";
+DROP TABLE "_user_department_data";
 
 CREATE TABLE "knowledge_base" (
     "id" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
@@ -156,8 +157,7 @@ DELETE FROM "role_api";
 INSERT INTO "role_api" ("role_id", "api_id") SELECT "role_id", "api_id" FROM "_api_role_map";
 DROP TABLE "_api_role_map";
 DELETE FROM "api" WHERE "id" NOT IN (SELECT MIN("id") FROM "api" GROUP BY "method", "path");
-CREATE UNIQUE INDEX "uidx_api_method_path" ON "api" ("method", "path");
-PRAGMA foreign_keys = ON;'''
+CREATE UNIQUE INDEX "uidx_api_method_path" ON "api" ("method", "path");'''
 
 
 async def downgrade(db: BaseDBAsyncClient) -> str:

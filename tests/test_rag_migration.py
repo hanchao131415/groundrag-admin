@@ -65,6 +65,7 @@ def foundation_database(path: Path) -> sqlite3.Connection:
 def run_upgrade(connection: sqlite3.Connection) -> None:
     sql = asyncio.run(load_migration().upgrade(None))
     connection.executescript(sql)
+    connection.commit()
 
 
 def test_upgrade_preserves_users_roles_and_normalizes_departments(tmp_path):
@@ -115,6 +116,7 @@ def test_upgrade_rejects_orphaned_legacy_department(tmp_path):
         run_upgrade(connection)
     assert connection.execute("PRAGMA foreign_keys").fetchone() == (1,)
 
+    connection.rollback()
     connection.execute("UPDATE user SET dept_id = 10 WHERE id = 1")
     run_upgrade(connection)
     assert connection.execute("SELECT user_id, dept_id FROM user_department ORDER BY user_id").fetchall() == [
@@ -140,6 +142,24 @@ def test_upgrade_enforces_foreign_keys_and_non_negative_counters(tmp_path):
     connection.execute("DELETE FROM index_job WHERE requested_by_id = 1")
     connection.execute("DELETE FROM user WHERE id = 1")
     assert connection.execute("SELECT user_id FROM user_department WHERE user_id = 1").fetchall() == []
+
+
+def test_interrupted_upgrade_and_version_write_failure_roll_back_cleanly(tmp_path):
+    migration = load_migration()
+    sql = asyncio.run(migration.upgrade(None))
+
+    interrupted = foundation_database(tmp_path / "interrupted.sqlite3")
+    with pytest.raises(sqlite3.OperationalError, match="no such function"):
+        interrupted.executescript(f'{sql}\nSELECT missing_migration_function();')
+    interrupted.rollback()
+    assert "dept_id" in [row[1] for row in interrupted.execute("PRAGMA table_info(user)")]
+    run_upgrade(interrupted)
+
+    version_failure = foundation_database(tmp_path / "version-failure.sqlite3")
+    version_failure.executescript(sql)
+    version_failure.rollback()
+    assert "dept_id" in [row[1] for row in version_failure.execute("PRAGMA table_info(user)")]
+    run_upgrade(version_failure)
 
 
 def test_downgrade_rejects_lossy_conversion():
