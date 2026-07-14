@@ -1,3 +1,5 @@
+import asyncio
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -16,10 +18,28 @@ try:
 except ImportError:
     raise SettingNotFound("Can not import settings")
 
+logger = logging.getLogger(__name__)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_data()
+
+    # Start RAG initialization in background — non-blocking.
+    # Admin endpoints work immediately; RAG becomes ready later.
+    async def _init_rag():
+        try:
+            from app.rag.services.rag_runtime import rag_runtime
+            await rag_runtime.initialize()
+            if rag_runtime.is_ready:
+                logger.info("RAG runtime ready — index loaded, retrieval available")
+            else:
+                logger.warning("RAG runtime not ready: %s", rag_runtime.status.errors)
+        except Exception as exc:
+            logger.warning("RAG initialization skipped: %s", exc)
+
+    asyncio.ensure_future(_init_rag())
+
     yield
     await Tortoise.close_connections()
 
