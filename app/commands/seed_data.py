@@ -101,6 +101,11 @@ async def seed() -> None:
 
     await Tortoise.close_connections()
 
+    # Also seed RAG menus (separate connection to avoid transaction conflicts)
+    print("\nSeeding RAG menus...")
+    from app.commands.seed_rag_menus import seed as seed_menus
+    await seed_menus()
+
 
 if __name__ == "__main__":
     asyncio.run(seed())
