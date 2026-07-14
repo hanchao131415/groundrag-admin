@@ -15,10 +15,24 @@ from .department_scope import DepartmentScope, DepartmentScopeService
 
 DATABASE_EXCEPTIONS = (DBConnectionError, IntegrityError, OperationalError, TransactionManagementError)
 IDENTITY_FIELDS = {"knowledge_base_id", "dept_id", "filename", "media_type", "byte_size", "sha256"}
+ACTIVE_DOCUMENT_UNIQUE_COLUMNS = {
+    "knowledge_document.knowledge_base_id",
+    "knowledge_document.dept_id",
+    "knowledge_document.sha256",
+}
 
 
 def _error(status_code: int, detail: str) -> HTTPException:
     return HTTPException(status_code=status_code, detail=detail)
+
+
+def _is_active_document_unique_violation(exc: IntegrityError) -> bool:
+    prefix = "UNIQUE constraint failed: "
+    message = str(exc)
+    if not message.startswith(prefix):
+        return False
+    columns = {column.strip() for column in message.removeprefix(prefix).split(",")}
+    return columns == ACTIVE_DOCUMENT_UNIQUE_COLUMNS
 
 
 class DocumentService:
@@ -60,18 +74,6 @@ class DocumentService:
         ).using_db(connection).exists()
         if not valid or not linked:
             raise _error(404, "RESOURCE_NOT_FOUND")
-
-    @staticmethod
-    async def _is_duplicate(data: DocumentCreate | dict[str, object]) -> bool:
-        if isinstance(data, DocumentCreate):
-            knowledge_base_id, dept_id, sha256 = data.knowledge_base_id, data.dept_id, data.sha256
-        else:
-            knowledge_base_id = int(data["knowledge_base_id"])
-            dept_id = int(data["dept_id"])
-            sha256 = str(data["sha256"])
-        return await KnowledgeDocument.filter(
-            knowledge_base_id=knowledge_base_id, dept_id=dept_id, sha256=sha256, is_deleted=False
-        ).exists()
 
     @classmethod
     async def list(cls, user: User, *, page: int, page_size: int) -> DocumentPage:
@@ -121,7 +123,7 @@ class DocumentService:
         except HTTPException:
             raise
         except IntegrityError as exc:
-            if await cls._is_duplicate(data):
+            if _is_active_document_unique_violation(exc):
                 raise _error(409, "DOCUMENT_DUPLICATE") from exc
             raise _error(500, "DATABASE_ERROR") from exc
         except DATABASE_EXCEPTIONS as exc:
@@ -132,7 +134,6 @@ class DocumentService:
     async def update(cls, user: User, document_id: int, data: DocumentUpdate) -> DocumentRead:
         scope = await cls._scope(user)
         changes = data.model_dump(exclude_unset=True, exclude_none=True)
-        target: dict[str, object] | None = None
         try:
             async with in_transaction() as connection:
                 document = await DepartmentScopeService.filter_documents(
@@ -162,7 +163,7 @@ class DocumentService:
         except HTTPException:
             raise
         except IntegrityError as exc:
-            if target is not None and await cls._is_duplicate(target):
+            if _is_active_document_unique_violation(exc):
                 raise _error(409, "DOCUMENT_DUPLICATE") from exc
             raise _error(500, "DATABASE_ERROR") from exc
         except DATABASE_EXCEPTIONS as exc:

@@ -5,7 +5,7 @@ from fastapi import FastAPI, HTTPException
 from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError
 from tortoise import Tortoise
-from tortoise.exceptions import OperationalError
+from tortoise.exceptions import IntegrityError, OperationalError
 
 from app.core.dependency import AuthControl, PermissionControl
 from app.core.init_app import register_exceptions
@@ -21,7 +21,7 @@ async def database() -> AsyncIterator[None]:
     await Tortoise.init(config={"connections": {"sqlite": "sqlite://:memory:"}, "apps": {"models": {"models": ["app.models.admin", "app.models.rag"], "default_connection": "sqlite"}}})
     await Tortoise.generate_schemas()
     connection = Tortoise.get_connection("sqlite")
-    await connection.execute_script('CREATE UNIQUE INDEX "uq_knowledge_document_active_content" ON "knowledge_document" ("knowledge_base_id", "dept_id", "sha256") WHERE "is_deleted" = 0;')
+    await connection.execute_script('CREATE UNIQUE INDEX "uidx_active_document_content" ON "knowledge_document" ("knowledge_base_id", "dept_id", "sha256") WHERE "is_deleted" = 0;')
     try:
         yield
     finally:
@@ -103,6 +103,34 @@ async def test_scope_list_detail_duplicate_and_soft_delete(database) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("invalidator", ["disable_kb", "delete_kb", "delete_dept", "unlink_dept"])
+async def test_list_and_detail_require_current_active_kb_department_relationship(database, invalidator) -> None:
+    dept = await Dept.create(name=f"active-{invalidator}")
+    user = await make_user(f"active-{invalidator}", dept)
+    root = await make_user(f"root-{invalidator}", superuser=True)
+    kb = await make_kb(f"active-{invalidator}", dept)
+    document = await DocumentService.create(user, payload(kb, dept, sha="c" * 64))
+
+    if invalidator == "disable_kb":
+        kb.is_enabled = False
+        await kb.save(update_fields=["is_enabled"])
+    elif invalidator == "delete_kb":
+        kb.is_deleted = True
+        await kb.save(update_fields=["is_deleted"])
+    elif invalidator == "delete_dept":
+        dept.is_deleted = True
+        await dept.save(update_fields=["is_deleted"])
+    else:
+        await KnowledgeBaseDepartment.filter(knowledge_base=kb, dept=dept).delete()
+
+    for actor in (user, root):
+        assert (await DocumentService.list(actor, page=1, page_size=20)).items == []
+        with pytest.raises(HTTPException) as exc:
+            await DocumentService.detail(actor, document.id)
+        assert (exc.value.status_code, exc.value.detail) == (404, "RESOURCE_NOT_FOUND")
+
+
+@pytest.mark.asyncio
 async def test_identity_updates_only_while_pending(database) -> None:
     dept = await Dept.create(name="dept")
     user = await make_user("updater", dept)
@@ -162,6 +190,56 @@ async def test_create_rolls_back_and_maps_non_unique_database_errors(database, m
         await DocumentService.create(user, payload(kb, dept))
     assert (exc.value.status_code, exc.value.detail) == (500, "DATABASE_ERROR")
     assert not await KnowledgeDocument.all().exists()
+
+
+@pytest.mark.asyncio
+async def test_non_target_integrity_error_is_not_inferred_from_existing_duplicate(database, monkeypatch) -> None:
+    dept = await Dept.create(name="integrity-other")
+    user = await make_user("integrity-other", dept)
+    kb = await make_kb("integrity-other", dept)
+    data = payload(kb, dept)
+    await DocumentService.create(user, data)
+
+    async def fail_create(*args, **kwargs):
+        raise IntegrityError("FOREIGN KEY constraint failed")
+
+    monkeypatch.setattr(KnowledgeDocument, "create", fail_create)
+    with pytest.raises(HTTPException) as exc:
+        await DocumentService.create(user, data)
+    assert (exc.value.status_code, exc.value.detail) == (500, "DATABASE_ERROR")
+
+
+@pytest.mark.asyncio
+async def test_update_integrity_error_does_not_treat_document_as_its_own_duplicate(database, monkeypatch) -> None:
+    dept = await Dept.create(name="integrity-update")
+    user = await make_user("integrity-update", dept)
+    kb = await make_kb("integrity-update", dept)
+    document = await DocumentService.create(user, payload(kb, dept))
+
+    async def fail_save(*args, **kwargs):
+        raise IntegrityError("FOREIGN KEY constraint failed")
+
+    monkeypatch.setattr(KnowledgeDocument, "save", fail_save)
+    with pytest.raises(HTTPException) as exc:
+        await DocumentService.update(user, document.id, DocumentUpdate(filename="changed.pdf"))
+    assert (exc.value.status_code, exc.value.detail) == (500, "DATABASE_ERROR")
+
+
+@pytest.mark.asyncio
+async def test_migration_named_partial_index_enforces_only_active_duplicates(database) -> None:
+    connection = Tortoise.get_connection("sqlite")
+    indexes = await connection.execute_query_dict("PRAGMA index_list('knowledge_document')")
+    assert any(row["name"] == "uidx_active_document_content" and row["partial"] == 1 for row in indexes)
+
+    dept = await Dept.create(name="migration-index")
+    user = await make_user("migration-index", dept)
+    kb = await make_kb("migration-index", dept)
+    first = await DocumentService.create(user, payload(kb, dept))
+    with pytest.raises(HTTPException) as exc:
+        await DocumentService.create(user, payload(kb, dept))
+    assert (exc.value.status_code, exc.value.detail) == (409, "DOCUMENT_DUPLICATE")
+    await DocumentService.delete(user, first.id)
+    await DocumentService.create(user, payload(kb, dept))
 
 
 def test_router_contract_and_main_registration() -> None:
