@@ -17,7 +17,7 @@ router = APIRouter(dependencies=[DependPermission])
 @router.get("", response_model=KnowledgeBasePage, summary="List knowledge bases")
 async def list_knowledge_bases(
     page: int = Query(1, ge=1),
-    page_size: int = Query(20, ge=1, le=100),
+    page_size: int = Query(20, ge=1, le=200),
     current_user: User = DependAuth,
 ) -> KnowledgeBasePage:
     return await KnowledgeBaseService.list(current_user, page=page, page_size=page_size)
