@@ -66,6 +66,18 @@ onMounted(() => {
 
 const kbMap = ref({})
 
+const building = ref(false)
+async function buildIndex() {
+  building.value = true
+  try {
+    const res = await ragApi.buildIndex()
+    const d = res.data || {}
+    message.success('索引构建完成: ' + (d.chunks || 0) + ' 个块, ' + (d.documents || 0) + ' 个文档')
+  } catch (e) {
+    message.error('构建失败: ' + (e.response?.data?.detail || e.message))
+  } finally { building.value = false }
+}
+
 async function doUpload() {
   if (!uploadFileList.value.length) { message.warning('请选择文件'); return }
   if (!uploadKb.value) { message.warning('请选择知识库'); return }
@@ -136,6 +148,9 @@ const columns = [
           </NButton>
           <NButton @click="handleAdd">
             <TheIcon icon="material-symbols:add" :size="18" class="mr-1" />新建记录
+          </NButton>
+          <NButton type="warning" :loading="building" @click="buildIndex">
+            <TheIcon icon="material-symbols:build" :size="18" class="mr-1" />构建索引
           </NButton>
         </NSpace>
       </template>
