@@ -1,6 +1,6 @@
 <script setup>
-import { ref } from 'vue'
-import { NButton, NCard, NDivider, NEmpty, NInput, NSpace, NSpin, NTag, NText, useMessage } from 'naive-ui'
+import { onMounted, ref } from 'vue'
+import { NAlert, NButton, NCard, NDivider, NEmpty, NInput, NSpace, NSpin, NTag, NText, useMessage } from 'naive-ui'
 
 import CommonPage from '@/components/page/CommonPage.vue'
 import TheIcon from '@/components/icon/TheIcon.vue'
@@ -15,6 +15,16 @@ const loading = ref(false)
 const answer = ref('')
 const sources = ref([])
 const traceId = ref('')
+const ragReady = ref(false)
+let pollTimer = null
+
+onMounted(async () => {
+  pollTimer = setInterval(async () => {
+    try { const r = await ragApi.getRagStatus(); ragReady.value = r.data?.ready || false }
+    catch { ragReady.value = false }
+    if (ragReady.value && pollTimer) { clearInterval(pollTimer); pollTimer = null }
+  }, 3000)
+})
 
 async function doAsk() {
   if (!question.value.trim()) return
@@ -44,6 +54,9 @@ async function doAsk() {
   <CommonPage title="智能问答">
     <div style="max-width:900px;margin:0 auto;">
       <NSpace vertical :size="16" style="width:100%">
+        <NAlert v-if="!ragReady" type="warning" title="RAG 未就绪" style="margin-bottom:12px">
+          嵌入模型或索引正在后台加载中，请稍候。页面每 3 秒自动检查状态，就绪后可正常提问。
+        </NAlert>
         <NCard size="small">
           <NSpace align="center" style="width:100%">
             <NInput
@@ -51,10 +64,10 @@ async function doAsk() {
               placeholder="输入问题，基于知识库内容回答..."
               clearable
               style="flex:1"
-              :disabled="loading"
+              :disabled="loading || !ragReady"
               @keyup.enter="doAsk"
             />
-            <NButton type="primary" :loading="loading" @click="doAsk" style="min-width:100px">
+            <NButton type="primary" :loading="loading" :disabled="!ragReady" @click="doAsk" style="min-width:100px">
               <TheIcon icon="material-symbols:send" :size="18" class="mr-1" />
               提问
             </NButton>

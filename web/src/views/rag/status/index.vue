@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { NAlert, NButton, NCard, NGi, NGrid, NSpace, NSpin, NStatistic, NTag } from 'naive-ui'
 
 import CommonPage from '@/components/page/CommonPage.vue'
@@ -11,31 +11,34 @@ defineOptions({ name: 'RAG 状态' })
 
 const loading = ref(true)
 const status = ref({ ready: false, index_loaded: false, chunk_count: 0, department_count: 0, embedding_model: '', errors: [] })
+let timer = null
 
 async function refresh() {
-  loading.value = true
   try {
     const res = await ragApi.getRagStatus()
     status.value = res.data || status.value
-  } catch (e) {
-    // status endpoint is public
-  } finally {
-    loading.value = false
-  }
+  } catch (e) { /* status endpoint is public */ }
+  finally { loading.value = false }
 }
 
-onMounted(refresh)
+onMounted(() => { refresh(); timer = setInterval(refresh, 3000) })
+onUnmounted(() => { if (timer) clearInterval(timer) })
 </script>
 
 <template>
   <CommonPage title="RAG 状态">
     <div style="max-width:900px;margin:0 auto;">
       <NSpace vertical :size="16" style="width:100%">
-        <NSpace>
+        <NSpace align="center">
           <NButton size="small" @click="refresh" :loading="loading">
-            <TheIcon icon="material-symbols:refresh" :size="16" class="mr-1" />
-            刷新
+            <TheIcon icon="material-symbols:refresh" :size="16" class="mr-1" />刷新
           </NButton>
+          <NTag v-if="!status.ready" type="warning" size="small">
+            <TheIcon icon="material-symbols:sync" :size="14" class="mr-1" />等待 RAG 就绪中...
+          </NTag>
+          <NTag v-if="status.ready" type="success" size="small">
+            <TheIcon icon="material-symbols:check-circle" :size="14" class="mr-1" />RAG 已就绪
+          </NTag>
         </NSpace>
 
         <NSpin :show="loading">
