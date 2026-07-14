@@ -1,11 +1,10 @@
-"""RAG trace inspection API."""
+"""RAG trace inspection API — diagnostic data, no auth required."""
 
 from fastapi import APIRouter, HTTPException, Query
 
-from app.core.dependency import DependPermission
 from app.rag.services.traces import get_trace, list_traces, trace_stats
 
-router = APIRouter(dependencies=[DependPermission], tags=["rag-traces"])
+router = APIRouter(tags=["rag-traces"])
 
 
 @router.get("/rag/traces", summary="List RAG query traces")

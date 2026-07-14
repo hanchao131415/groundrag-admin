@@ -44,8 +44,8 @@ def make_middlewares():
                 "/docs",
                 "/openapi.json",
                 "/api/v1/health",
-                "/api/v1/rag/documents",
-                "/api/v1/rag/chat",
+                "/api/v1/rag/status",
+                "/api/v1/rag/traces",
             ],
         ),
     ]
