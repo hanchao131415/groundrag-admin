@@ -49,7 +49,13 @@ async def create_user(username: str, *, is_superuser: bool = False) -> User:
     )
 
 
-async def create_document(knowledge_base: KnowledgeBase, dept: Dept, filename: str) -> KnowledgeDocument:
+async def create_document(
+    knowledge_base: KnowledgeBase,
+    dept: Dept,
+    filename: str,
+    *,
+    is_deleted: bool = False,
+) -> KnowledgeDocument:
     return await KnowledgeDocument.create(
         knowledge_base=knowledge_base,
         dept=dept,
@@ -59,6 +65,7 @@ async def create_document(knowledge_base: KnowledgeBase, dept: Dept, filename: s
         byte_size=10,
         sha256=filename.ljust(64, "0")[:64],
         status=DocumentStatus.READY,
+        is_deleted=is_deleted,
     )
 
 
@@ -160,6 +167,44 @@ async def test_empty_scope_filters_out_department_owned_data(tortoise_db) -> Non
 
     assert await DepartmentScopeService.filter_knowledge_bases(KnowledgeBase.all(), scope) == []
     assert await DepartmentScopeService.filter_documents(KnowledgeDocument.all(), scope) == []
+
+
+@pytest.mark.asyncio
+async def test_unrestricted_scope_excludes_soft_deleted_knowledge_bases_and_documents(tortoise_db) -> None:
+    dept = await Dept.create(name="all-active")
+    active_kb = await KnowledgeBase.create(name="active")
+    deleted_kb = await KnowledgeBase.create(name="deleted", is_deleted=True)
+    await KnowledgeBaseDepartment.create(knowledge_base=active_kb, dept=dept)
+    await KnowledgeBaseDepartment.create(knowledge_base=deleted_kb, dept=dept)
+    active_document = await create_document(active_kb, dept, "active.txt")
+    await create_document(active_kb, dept, "deleted.txt", is_deleted=True)
+    await create_document(deleted_kb, dept, "deleted-parent.txt")
+    scope = DepartmentScope(unrestricted=True, department_ids=frozenset())
+
+    knowledge_bases = await DepartmentScopeService.filter_knowledge_bases(KnowledgeBase.all(), scope)
+    documents = await DepartmentScopeService.filter_documents(KnowledgeDocument.all(), scope)
+
+    assert [item.id for item in documents] == [active_document.id]
+    assert [item.id for item in knowledge_bases] == [active_kb.id]
+
+
+@pytest.mark.asyncio
+async def test_restricted_scope_excludes_soft_deleted_knowledge_bases_and_documents(tortoise_db) -> None:
+    dept = await Dept.create(name="scoped-active")
+    active_kb = await KnowledgeBase.create(name="scoped-active")
+    deleted_kb = await KnowledgeBase.create(name="scoped-deleted", is_deleted=True)
+    await KnowledgeBaseDepartment.create(knowledge_base=active_kb, dept=dept)
+    await KnowledgeBaseDepartment.create(knowledge_base=deleted_kb, dept=dept)
+    active_document = await create_document(active_kb, dept, "scoped-active.txt")
+    await create_document(active_kb, dept, "scoped-deleted.txt", is_deleted=True)
+    await create_document(deleted_kb, dept, "scoped-deleted-parent.txt")
+    scope = DepartmentScope(unrestricted=False, department_ids=frozenset({dept.id}))
+
+    knowledge_bases = await DepartmentScopeService.filter_knowledge_bases(KnowledgeBase.all(), scope)
+    documents = await DepartmentScopeService.filter_documents(KnowledgeDocument.all(), scope)
+
+    assert [item.id for item in knowledge_bases] == [active_kb.id]
+    assert [item.id for item in documents] == [active_document.id]
 
 
 @pytest.mark.asyncio

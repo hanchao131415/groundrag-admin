@@ -45,6 +45,7 @@ class DepartmentScopeService:
     def filter_knowledge_bases(
         queryset: QuerySet[KnowledgeBase], scope: DepartmentScope
     ) -> QuerySet[KnowledgeBase]:
+        queryset = queryset.filter(is_deleted=False)
         if scope.unrestricted:
             return queryset
         return queryset.filter(department_links__dept_id__in=scope.department_ids).distinct()
@@ -53,6 +54,7 @@ class DepartmentScopeService:
     def filter_documents(
         queryset: QuerySet[KnowledgeDocument], scope: DepartmentScope
     ) -> QuerySet[KnowledgeDocument]:
+        queryset = queryset.filter(is_deleted=False, knowledge_base__is_deleted=False)
         if scope.unrestricted:
             return queryset
         return queryset.filter(dept_id__in=scope.department_ids)
