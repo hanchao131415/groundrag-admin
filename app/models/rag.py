@@ -108,3 +108,27 @@ class RAGQueryLogDepartment(BaseModel):
     class Meta:
         table = "rag_query_log_department"
         unique_together = (("query_log", "dept"),)
+
+
+class RAGEvalSample(BaseModel):
+    """Labeled evaluation sample for computing retrieval quality metrics.
+
+    Fields:
+      - question: the query text
+      - relevant_doc_ids: comma-separated list of ground-truth relevant document IDs
+      - retrieved_doc_ids: comma-separated list of actually retrieved document IDs
+      - generated_answer: LLM answer (optional)
+      - precision_k / recall_k / f1_k: computed metrics for top-k
+    """
+    question = fields.CharField(max_length=512)
+    relevant_doc_ids = fields.TextField(description="Comma-separated ground-truth doc IDs")
+    retrieved_doc_ids = fields.TextField(null=True, description="Comma-separated retrieved doc IDs")
+    generated_answer = fields.TextField(null=True)
+    precision_at_k = fields.FloatField(null=True)
+    recall_at_k = fields.FloatField(null=True)
+    f1_at_k = fields.FloatField(null=True)
+    k_value = fields.IntField(default=5)
+    created_at = fields.DatetimeField(auto_now_add=True)
+
+    class Meta:
+        table = "rag_eval_sample"

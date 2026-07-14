@@ -77,9 +77,9 @@ def test_rag_api_routers_are_registered():
 def test_rag_endpoints_in_v1_router():
     from app.api.v1 import v1_router
 
-    # All RAG routers are included — 8 admin + 5 RAG (kb, docs, search, status, traces)
-    assert len(v1_router.routes) == 13, (
-        f"Expected 13 included routers (8 admin + 5 RAG), got {len(v1_router.routes)}"
+    # 8 admin + 6 RAG (kb, docs, search, status, traces, stats)
+    assert len(v1_router.routes) == 14, (
+        f"Expected 14 included routers (8 admin + 6 RAG), got {len(v1_router.routes)}"
     )
 
 
