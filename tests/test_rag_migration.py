@@ -113,6 +113,33 @@ def test_upgrade_rejects_orphaned_legacy_department(tmp_path):
     connection.execute("UPDATE user SET dept_id = 999 WHERE id = 1")
     with pytest.raises(sqlite3.IntegrityError, match="valid"):
         run_upgrade(connection)
+    assert connection.execute("PRAGMA foreign_keys").fetchone() == (1,)
+
+    connection.execute("UPDATE user SET dept_id = 10 WHERE id = 1")
+    run_upgrade(connection)
+    assert connection.execute("SELECT user_id, dept_id FROM user_department ORDER BY user_id").fetchall() == [
+        (1, 10),
+        (3, 20),
+    ]
+
+
+def test_upgrade_enforces_foreign_keys_and_non_negative_counters(tmp_path):
+    connection = foundation_database(tmp_path / "foreign-keys.sqlite3")
+    run_upgrade(connection)
+    connection.execute("INSERT INTO knowledge_base(id, name, is_enabled, is_deleted) VALUES (1, 'KB', 1, 0)")
+    connection.execute(
+        "INSERT INTO index_job(knowledge_base_id, requested_by_id, state, target_index_version) "
+        "VALUES (1, 1, 'queued', 'v1')"
+    )
+
+    with pytest.raises(sqlite3.IntegrityError):
+        connection.execute("UPDATE index_job SET completed_items = -1 WHERE id = 1")
+    with pytest.raises(sqlite3.IntegrityError):
+        connection.execute("DELETE FROM dept WHERE id = 10")
+    assert connection.execute("SELECT user_id FROM user_department WHERE user_id = 1").fetchall() == [(1,)]
+    connection.execute("DELETE FROM index_job WHERE requested_by_id = 1")
+    connection.execute("DELETE FROM user WHERE id = 1")
+    assert connection.execute("SELECT user_id FROM user_department WHERE user_id = 1").fetchall() == []
 
 
 def test_downgrade_rejects_lossy_conversion():

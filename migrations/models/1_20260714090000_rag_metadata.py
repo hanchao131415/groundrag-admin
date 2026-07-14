@@ -2,15 +2,15 @@ from tortoise import BaseDBAsyncClient
 
 
 async def upgrade(db: BaseDBAsyncClient) -> str:
-    return r'''PRAGMA foreign_keys = OFF;
-
-CREATE TEMP TABLE "_orphan_guard" ("valid" INTEGER CHECK ("valid" = 1));
+    return r'''CREATE TEMP TABLE IF NOT EXISTS "_orphan_guard" ("valid" INTEGER CHECK ("valid" = 1));
+DELETE FROM "_orphan_guard";
 INSERT INTO "_orphan_guard" ("valid")
 SELECT CASE WHEN EXISTS (
     SELECT 1 FROM "user" u LEFT JOIN "dept" d ON d."id" = u."dept_id"
     WHERE u."dept_id" IS NOT NULL AND d."id" IS NULL
 ) THEN 0 ELSE 1 END;
 DROP TABLE "_orphan_guard";
+PRAGMA foreign_keys = OFF;
 
 CREATE TABLE "user_department" (
     "id" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
@@ -157,7 +157,6 @@ INSERT INTO "role_api" ("role_id", "api_id") SELECT "role_id", "api_id" FROM "_a
 DROP TABLE "_api_role_map";
 DELETE FROM "api" WHERE "id" NOT IN (SELECT MIN("id") FROM "api" GROUP BY "method", "path");
 CREATE UNIQUE INDEX "uidx_api_method_path" ON "api" ("method", "path");
-
 PRAGMA foreign_keys = ON;'''
 
 
