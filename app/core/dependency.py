@@ -11,6 +11,11 @@ INVALID_TOKEN_DETAIL = "Invalid or expired access token"
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
+def request_route_template(request: Request) -> str:
+    route = request.scope.get("route")
+    return getattr(route, "path_format", request.url.path)
+
+
 def decode_access_token(token: str, secret: str, algorithm: str) -> dict:
     try:
         return jwt.decode(
@@ -54,7 +59,7 @@ class PermissionControl:
         if current_user.is_superuser:
             return
         method = request.method
-        path = request.url.path
+        path = request_route_template(request)
         roles: list[Role] = await current_user.roles
         if not roles:
             raise HTTPException(status_code=403, detail="The user is not bound to a role")
