@@ -94,6 +94,7 @@ class RAGQueryLog(BaseModel):
     estimated_cost = fields.DecimalField(max_digits=18, decimal_places=8, default=0)
     source_hit_count = fields.IntField(default=0)
     status = fields.CharEnumField(RAGQueryStatus)
+    detail_json = fields.TextField(null=True, description="Full trace detail as JSON: steps, answer, error")
     created_at = fields.DatetimeField(auto_now_add=True)
 
     class Meta:

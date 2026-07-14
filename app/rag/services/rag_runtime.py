@@ -19,10 +19,14 @@ Design:
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any, Dict, List, Optional, Sequence
 
+from app.models import RAGQueryLog
+from app.models.enums import RAGQueryStatus
 from app.rag.modules.cache_service import CacheService
 from app.rag.modules.config import DEFAULT_CONFIG
 from app.rag.modules.data_preparation import DataPreparationModule
@@ -286,9 +290,21 @@ class RAGRuntime:
             if trace is not None:
                 self._tracer.step(trace, "generate", question[:200], answer[:200], elapsed_ms(t0))
                 self._tracer.finish(trace, answer, status="ok", provider=self._config.llm_provider)
+            # Write compact summary to database
+            await self._write_query_log(
+                trace_id=trace["trace_id"] if trace else "",
+                question=question, user=user, docs=docs,
+                trace=trace or {}, status=RAGQueryStatus.SUCCEEDED,
+            )
         except Exception as exc:
             if trace is not None:
                 self._tracer.finish(trace, "", status="error", error=str(exc)[:500], provider=self._config.llm_provider)
+            # Write failure summary to database
+            await self._write_query_log(
+                trace_id=trace["trace_id"] if trace else "",
+                question=question, user=user, docs=[],
+                trace=trace or {}, status=RAGQueryStatus.FAILED,
+            )
             raise
 
         return {
@@ -370,6 +386,52 @@ class RAGRuntime:
             "embedding_model": self._config.embedding_model,
             "chunk_count": len(self._data_prep.chunks) if self._data_prep else 0,
         }
+
+    @staticmethod
+    async def _write_query_log(
+        *,
+        trace_id: str,
+        question: str,
+        user: str,
+        docs: List[Dict[str, Any]],
+        trace: Dict[str, Any],
+        status: RAGQueryStatus,
+    ) -> None:
+        """Write full trace record via raw SQL (avoids FK object requirement)."""
+        import json as _json
+        from tortoise import Tortoise
+
+        try:
+            detail = {
+                "steps": trace.get("steps", []),
+                "answer": trace.get("answer", ""),
+                "error": trace.get("error"),
+                "ts": trace.get("ts", ""),
+                "user": user,
+            }
+            detail_str = _json.dumps(detail, ensure_ascii=False)
+            conn = Tortoise.get_connection("sqlite")
+            await conn.execute_query(
+                """INSERT INTO rag_query_log
+                   (user_id, trace_id, question_hash, question_summary, duration_ms,
+                    input_tokens, output_tokens, estimated_cost, source_hit_count,
+                    status, detail_json, created_at)
+                   VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                [trace_id,
+                 hashlib.md5(question.encode()).hexdigest()[:16],
+                 question[:256],
+                 trace.get("total_ms", 0),
+                 trace.get("tokens", {}).get("prompt", 0),
+                 trace.get("tokens", {}).get("completion", 0),
+                 str(trace.get("cost_usd", 0.0)),
+                 len(docs),
+                 status.value,
+                 detail_str,
+                 datetime.now(UTC).isoformat(),
+                 ],
+            )
+        except Exception:
+            logger.warning("Failed to write query log to database", exc_info=True)
 
 
 def _department_signature(department_ids: Optional[Sequence[int]]) -> str:

@@ -1,92 +1,107 @@
-"""Trace query service — reads JSONL trace files for the API layer."""
+"""
+Trace query service — reads exclusively from the database.
+
+All trace data is stored in the RAGQueryLog table:
+  - Compact fields: trace_id, question, duration, tokens, cost, status
+  - detail_json (TEXT): full trace detail — steps array, answer, error, user, ts
+
+list_traces / trace_stats → aggregate queries on compact fields
+get_trace → returns detail_json parsed back to dict
+"""
 
 from __future__ import annotations
 
 import json
-from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
+
+from tortoise.functions import Avg, Sum
+
+from app.models import RAGQueryLog
+from app.models.enums import RAGQueryStatus
 
 
-TRACE_DIR = Path("data/traces")
-TRACE_FILE = TRACE_DIR / "trace.jsonl"
-
-
-def _read_all_traces() -> List[Dict[str, Any]]:
-    """Read all trace records from the JSONL file, most recent first."""
-    if not TRACE_FILE.exists():
-        return []
-    traces = []
-    with open(TRACE_FILE, "r", encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if line:
-                try:
-                    traces.append(json.loads(line))
-                except json.JSONDecodeError:
-                    continue
-    traces.reverse()
-    return traces
-
-
-def list_traces(limit: int = 50, offset: int = 0) -> Dict[str, Any]:
-    """Return paginated trace summary list."""
-    all_traces = _read_all_traces()
-    total = len(all_traces)
-    page = all_traces[offset : offset + limit]
+async def list_traces(limit: int = 50, offset: int = 0) -> Dict[str, Any]:
+    """Return paginated trace list from the database."""
+    total = await RAGQueryLog.all().count()
+    rows = (
+        await RAGQueryLog.all()
+        .order_by("-id")
+        .offset(offset)
+        .limit(limit)
+    )
 
     items = []
-    for t in page:
+    for r in rows:
+        detail = _parse_detail(r.detail_json)
         items.append({
-            "trace_id": t.get("trace_id", ""),
-            "ts": t.get("ts", ""),
-            "user": t.get("user"),
-            "question": t.get("question", ""),
-            "status": t.get("status", "ok"),
-            "total_ms": t.get("total_ms", 0),
-            "tokens": t.get("tokens", {}),
-            "cost_usd": t.get("cost_usd", 0),
-            "step_count": len(t.get("steps", [])),
-            "answer": t.get("answer", "")[:200],
+            "trace_id": r.trace_id,
+            "ts": detail.get("ts") or (r.created_at.isoformat() if r.created_at else ""),
+            "user": detail.get("user"),
+            "question": r.question_summary or "",
+            "status": "ok" if r.status == RAGQueryStatus.SUCCEEDED else "error",
+            "total_ms": r.duration_ms,
+            "tokens": {"prompt": r.input_tokens, "completion": r.output_tokens,
+                       "total": r.input_tokens + r.output_tokens},
+            "cost_usd": float(r.estimated_cost) if r.estimated_cost else 0,
+            "step_count": len(detail.get("steps", [])),
+            "answer": (detail.get("answer") or "")[:200],
         })
     return {"items": items, "total": total, "limit": limit, "offset": offset}
 
 
-def get_trace(trace_id: str) -> Optional[Dict[str, Any]]:
-    """Get full detail of a single trace by ID."""
-    if not TRACE_FILE.exists():
+async def get_trace(trace_id: str) -> Optional[Dict[str, Any]]:
+    """Get full trace detail from database."""
+    row = await RAGQueryLog.filter(trace_id=trace_id).first()
+    if row is None:
         return None
-    with open(TRACE_FILE, "r", encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                record = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if record.get("trace_id") == trace_id:
-                return record
-    return None
+
+    detail = _parse_detail(row.detail_json)
+    return {
+        "trace_id": row.trace_id,
+        "ts": detail.get("ts") or (row.created_at.isoformat() if row.created_at else ""),
+        "user": detail.get("user"),
+        "question": row.question_summary or "",
+        "status": "ok" if row.status == RAGQueryStatus.SUCCEEDED else "error",
+        "total_ms": row.duration_ms,
+        "tokens": {"prompt": row.input_tokens, "completion": row.output_tokens,
+                   "total": row.input_tokens + row.output_tokens},
+        "cost_usd": float(row.estimated_cost) if row.estimated_cost else 0,
+        "steps": detail.get("steps", []),
+        "answer": detail.get("answer", ""),
+        "error": detail.get("error"),
+    }
 
 
-def trace_stats() -> Dict[str, Any]:
-    """Aggregate statistics across all traces."""
-    traces = _read_all_traces()
-    total = len(traces)
+async def trace_stats() -> Dict[str, Any]:
+    """Aggregate statistics from the database."""
+    total = await RAGQueryLog.all().count()
     if total == 0:
         return {"total": 0}
 
-    ok_count = sum(1 for t in traces if t.get("status") == "ok")
-    total_ms = sum(t.get("total_ms", 0) for t in traces)
-    total_cost = sum(t.get("cost_usd", 0) for t in traces)
-    total_tokens = sum(t.get("tokens", {}).get("total", 0) for t in traces)
-    avg_ms = total_ms / total if total else 0
+    succeeded = await RAGQueryLog.filter(status=RAGQueryStatus.SUCCEEDED).count()
+    failed = await RAGQueryLog.filter(status=RAGQueryStatus.FAILED).count()
+
+    agg = await RAGQueryLog.annotate().aggregate(
+        avg_ms=Avg("duration_ms"),
+        total_cost=Sum("estimated_cost"),
+        total_input=Sum("input_tokens"),
+        total_output=Sum("output_tokens"),
+    )
 
     return {
         "total": total,
-        "ok": ok_count,
-        "error": total - ok_count,
-        "avg_duration_ms": round(avg_ms, 1),
-        "total_cost_usd": round(total_cost, 6),
-        "total_tokens": total_tokens,
+        "ok": succeeded,
+        "error": failed,
+        "avg_duration_ms": round(agg.get("avg_ms") or 0, 1),
+        "total_cost_usd": round(float(agg.get("total_cost") or 0), 6),
+        "total_tokens": (agg.get("total_input") or 0) + (agg.get("total_output") or 0),
     }
+
+
+def _parse_detail(detail_json: Optional[str]) -> Dict[str, Any]:
+    if not detail_json:
+        return {}
+    try:
+        return json.loads(detail_json)
+    except (json.JSONDecodeError, TypeError):
+        return {}
