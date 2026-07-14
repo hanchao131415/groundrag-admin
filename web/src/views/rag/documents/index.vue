@@ -1,6 +1,6 @@
 <script setup>
 import { h, onMounted, ref } from 'vue'
-import { NButton, NForm, NFormItem, NInput, NInputNumber, NPopconfirm, NSelect, NTag } from 'naive-ui'
+import { NButton, NForm, NFormItem, NInput, NInputNumber, NModal, NPopconfirm, NSelect, NSpace, NTag, NText, NUpload, useMessage } from 'naive-ui'
 
 import CommonPage from '@/components/page/CommonPage.vue'
 import QueryBarItem from '@/components/query-bar/QueryBarItem.vue'
@@ -10,12 +10,20 @@ import TheIcon from '@/components/icon/TheIcon.vue'
 
 import { useCRUD } from '@/composables'
 import ragApi from '@/api/rag'
+import api from '@/api'
 
 defineOptions({ name: '文档管理' })
 
+const message = useMessage()
 const $table = ref(null)
 const queryItems = ref({})
 const kbOptions = ref([])
+const deptOptions = ref([])
+const uploadVisible = ref(false)
+const uploadKb = ref(null)
+const uploadDept = ref(null)
+const uploadFileList = ref([])
+const uploading = ref(false)
 
 const statusLabels = {
   pending_upload: '待上传',
@@ -49,7 +57,31 @@ onMounted(() => {
   ragApi.getKnowledgeBases({ page_size: 100 }).then((res) => {
     kbOptions.value = (res.data?.items || []).map((kb) => ({ label: kb.name, value: kb.id }))
   })
+  api.getDepts().then((res) => {
+    deptOptions.value = (res.data || []).filter(d => !d.is_deleted).map((d) => ({ label: d.name, value: d.id }))
+  })
 })
+
+async function doUpload() {
+  if (!uploadFileList.value.length) { message.warning('请选择文件'); return }
+  if (!uploadKb.value) { message.warning('请选择知识库'); return }
+  if (!uploadDept.value) { message.warning('请选择部门'); return }
+  uploading.value = true
+  const file = uploadFileList.value[0].file
+  const fd = new FormData()
+  fd.append('file', file)
+  fd.append('knowledge_base_id', uploadKb.value)
+  fd.append('dept_id', uploadDept.value)
+  try {
+    await ragApi.uploadDocument(fd)
+    message.success('上传成功: ' + file.name)
+    uploadVisible.value = false
+    uploadFileList.value = []
+    $table.value?.handleSearch()
+  } catch (e) {
+    message.error('上传失败: ' + (e.response?.data?.detail || e.message))
+  } finally { uploading.value = false }
+}
 
 function formatSize(bytes) {
   if (!bytes) return '—'
@@ -95,9 +127,14 @@ const columns = [
         </QueryBarItem>
       </template>
       <template #tableHeader>
-        <NButton type="primary" @click="handleAdd">
-          <TheIcon icon="material-symbols:add" :size="18" class="mr-1" />新建文档
-        </NButton>
+        <NSpace>
+          <NButton type="primary" @click="uploadVisible = true">
+            <TheIcon icon="material-symbols:upload" :size="18" class="mr-1" />上传文件
+          </NButton>
+          <NButton @click="handleAdd">
+            <TheIcon icon="material-symbols:add" :size="18" class="mr-1" />新建记录
+          </NButton>
+        </NSpace>
       </template>
     </CrudTable>
 
@@ -123,5 +160,29 @@ const columns = [
         </NFormItem>
       </NForm>
     </CrudModal>
+
+    <NModal v-model:show="uploadVisible" title="上传文档" preset="card" style="width:500px">
+      <NSpace vertical :size="16">
+        <NUpload
+          v-model:file-list="uploadFileList"
+          :max="1"
+          accept=".pdf,.docx,.xlsx,.md,.txt,.csv,.json"
+          list-type="text"
+        >
+          <NButton>选择文件</NButton>
+        </NUpload>
+        <NForm label-placement="left" label-width="80">
+          <NFormItem label="知识库" :rule="{ required: true, message: '请选择' }">
+            <NSelect v-model:value="uploadKb" :options="kbOptions" placeholder="选择知识库" />
+          </NFormItem>
+          <NFormItem label="部门" :rule="{ required: true, message: '请选择' }">
+            <NSelect v-model:value="uploadDept" :options="deptOptions" placeholder="选择部门" />
+          </NFormItem>
+        </NForm>
+        <NButton type="primary" block :loading="uploading" @click="doUpload">
+          <TheIcon icon="material-symbols:cloud-upload" :size="18" class="mr-1" />上传
+        </NButton>
+      </NSpace>
+    </NModal>
   </CommonPage>
 </template>

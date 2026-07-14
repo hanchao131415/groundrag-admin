@@ -14,6 +14,9 @@ export default {
   createDocument: (data = {}) => request.post('/rag/documents', data),
   updateDocument: (data = {}) => request.put(`/rag/documents/${data.id}`, data),
   deleteDocument: (params = {}) => request.delete(`/rag/documents/${params.id}`, { params }),
+  uploadDocument: (formData) => request.post('/rag/documents/upload', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  }),
 
   // Search and chat
   search: (data = {}) => request.post('/rag/search', data),
