@@ -231,9 +231,129 @@ GroundRAG Admin 是一个企业级 RAG（检索增强生成）知识库管理系
 
 ---
 
-## 五、部署运维
+## 五、本地开发调试
 
-### 5.1 部署架构
+### 5.1 前置准备
+
+```bash
+# Python 依赖（使用 uv 管理）
+uv sync
+
+# 前端依赖（使用 pnpm 管理）
+cd web && pnpm install && cd ..
+```
+
+### 5.2 配置环境变量
+
+后端默认使用项目根目录的 `.env`，已提供模板，直接复制即可：
+
+```bash
+cp .env.example .env
+```
+
+`.env` 开发配置内容：
+
+```ini
+APP_ENV=development
+DEBUG=false
+SECRET_KEY=change-me
+JWT_ACCESS_TOKEN_EXPIRE_MINUTES=60
+DATABASE_PATH=data/db.sqlite3
+CORS_ORIGINS=["http://localhost:3100"]
+```
+
+> **注意：** `CORS_ORIGINS` 必须包含前端地址 `http://localhost:3100`，否则浏览器会拦截跨域请求。
+
+前端配置已在 `web/.env.development` 中预设，无需额外修改：
+
+```ini
+VITE_TITLE=GroundRAG Admin
+VITE_PORT=3100
+VITE_BASE_API=/api/v1
+VITE_USE_PROXY=true
+```
+
+### 5.3 初始化数据库
+
+```bash
+# 应用数据库迁移，创建 SQLite 表结构
+uv run aerich upgrade
+```
+
+### 5.4 启动后端（端口 8000，热重载）
+
+```bash
+# 方式一：Makefile
+make dev-api
+
+# 方式二：直接运行
+uv run uvicorn app:app --reload --host 127.0.0.1 --port 8000
+```
+
+`--reload` 使代码修改后自动重启，无需手动操作。
+
+### 5.5 启动前端（端口 3100，HMR 热更新）
+
+```bash
+# 方式一：Makefile
+make dev-web
+
+# 方式二：直接运行
+cd web && pnpm dev
+```
+
+Vue/Vite 的 HMR（热模块替换）使组件修改即时生效，无需刷新浏览器。
+
+### 5.6 访问地址
+
+```
+前端页面：  http://localhost:3100
+API 文档：  http://localhost:8000/openapi.json
+健康检查：  http://localhost:8000/api/v1/health/live
+RAG 状态：  http://localhost:8000/api/v1/rag/status
+```
+
+### 5.7 前端代理机制
+
+Vite 开发服务器自动将 `/api/v1/*` 请求代理到后端，避免跨域问题：
+
+```
+浏览器 :3100  ──→  Vite 代理  ──→  后端 :8000
+   (前端)       (web/vite.config.js)   (FastAPI)
+```
+
+配置位置：`web/vite.config.js` 中的 `server.proxy` 选项。
+
+### 5.8 调试注意事项
+
+| 场景 | 处理方式 |
+|------|----------|
+| 修改 Python 代码 | `--reload` 自动重启 |
+| 修改 Vue 组件 | Vite HMR 即时生效 |
+| 修改 `.env` | 需手动重启后端 |
+| 修改 `pyproject.toml` 依赖 | `uv sync` 后重启 |
+| 修改 Tortoise ORM 模型 | `aerich migrate && aerich upgrade` |
+| RAG 未就绪 | 不影响管理功能，查看 `/api/v1/rag/status` 排查 |
+
+### 5.9 常用命令速查
+
+| 操作 | 命令 |
+|------|------|
+| 启动后端 | `make dev-api` |
+| 启动前端 | `make dev-web` |
+| 运行测试 | `make test` |
+| 数据库迁移 | `uv run aerich upgrade` |
+| 生成迁移文件 | `uv run aerich migrate` |
+| 清理本地数据库 | `make clean-db` |
+| 创建备份 | `python -m app.commands.backup backup` |
+| 构建生产前端 | `make build-web` |
+| 生产环境启动 | `docker compose up -d --build` |
+
+---
+
+## 六、生产部署
+
+### 6.1 部署架构
 
 ```
 浏览器 → Caddy (TLS + 静态资源)
@@ -244,18 +364,18 @@ GroundRAG Admin 是一个企业级 RAG（检索增强生成）知识库管理系
                           └── RAG API
 ```
 
-### 5.2 Docker Compose
+### 6.2 Docker Compose
 
 ```bash
-# 启动
-docker compose up -d
+# 构建并启动
+docker compose up -d --build
 
 # 健康检查
 curl http://localhost:8000/api/v1/health/live
 curl http://localhost:8000/api/v1/health/ready
 ```
 
-### 5.3 备份与恢复
+### 6.3 备份与恢复
 
 ```bash
 # 创建备份（SQLite + 文档 + 索引 + 缓存 + 追踪）
@@ -268,7 +388,7 @@ python -m app.commands.backup list
 python -m app.commands.backup restore data/backups/20250101T120000Z
 ```
 
-### 5.4 数据持久化
+### 6.4 数据持久化
 
 | 卷 | 内容 | 说明 |
 |------|------|------|
@@ -280,7 +400,7 @@ python -m app.commands.backup restore data/backups/20250101T120000Z
 
 ---
 
-## 六、API 端点一览
+## 七、API 端点一览
 
 | 方法 | 路径 | 权限 | 说明 |
 |------|------|------|------|
@@ -302,7 +422,7 @@ python -m app.commands.backup restore data/backups/20250101T120000Z
 
 ---
 
-## 七、安全特性
+## 八、安全特性
 
 - JWT 令牌认证，可配置过期时间
 - 生产环境强制要求强密钥（≥32 字符）
@@ -317,7 +437,7 @@ python -m app.commands.backup restore data/backups/20250101T120000Z
 
 ---
 
-## 八、技术约束
+## 九、技术约束
 
 | 约束项 | 值 |
 |------|------|
