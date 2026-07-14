@@ -82,8 +82,18 @@ async def seed() -> None:
             role_api_count += 1
     print(f"Granted {role_api_count} APIs to admin role")
 
+    # Grant RAG menus to admin role (role_id=1)
+    rag_menu_rows = await conn.execute_query("SELECT id FROM menu WHERE parent_id IN (SELECT id FROM menu WHERE name='知识管理') OR name='知识管理'")
+    menu_count = 0
+    for m in rag_menu_rows[1]:
+        row = await conn.execute_query("SELECT role_id FROM role_menu WHERE role_id=1 AND menu_id=?", [m["id"]])
+        if not row[1]:
+            await conn.execute_query("INSERT INTO role_menu (role_id, menu_id) VALUES (1, ?)", [m["id"]])
+            menu_count += 1
+    print(f"Granted {menu_count} menus to admin role")
+
     await Tortoise.close_connections()
-    print("\nDone. Refresh the page to see RAG menus.")
+    print("\nDone. Log out and log back in to see RAG menus.")
 
 
 if __name__ == "__main__":
