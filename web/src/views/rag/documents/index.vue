@@ -163,38 +163,12 @@ const columns = [
           <NButton type="primary" @click="uploadVisible = true">
             <TheIcon icon="material-symbols:upload" :size="18" class="mr-1" />上传文件
           </NButton>
-          <NButton @click="handleAdd">
-            <TheIcon icon="material-symbols:add" :size="18" class="mr-1" />新建记录
-          </NButton>
           <NButton type="warning" :loading="building" @click="buildIndex">
             <TheIcon icon="material-symbols:build" :size="18" class="mr-1" />构建索引
           </NButton>
         </NSpace>
       </template>
     </CrudTable>
-
-    <CrudModal v-model:visible="modalVisible" :title="modalTitle" :loading="modalLoading" @save="handleSave">
-      <NForm ref="modalFormRef" label-placement="left" label-width="90" :model="modalForm">
-        <NFormItem label="知识库" path="knowledge_base_id" :rule="{ required: true, type: 'number', message: '请选择知识库' }">
-          <NSelect v-model:value="modalForm.knowledge_base_id" :options="kbOptions" placeholder="选择知识库" />
-        </NFormItem>
-        <NFormItem label="部门ID" path="dept_id" :rule="{ required: true, type: 'number', message: '请输入部门ID' }">
-          <NInputNumber v-model:value="modalForm.dept_id" :min="1" placeholder="部门ID" />
-        </NFormItem>
-        <NFormItem label="文件名" path="filename" :rule="{ required: true, message: '请输入文件名' }">
-          <NInput v-model:value="modalForm.filename" placeholder="文件名" />
-        </NFormItem>
-        <NFormItem label="媒体类型" path="media_type">
-          <NInput v-model:value="modalForm.media_type" placeholder="application/pdf" />
-        </NFormItem>
-        <NFormItem label="大小(字节)" path="byte_size">
-          <NInputNumber v-model:value="modalForm.byte_size" :min="1" placeholder="文件大小" />
-        </NFormItem>
-        <NFormItem label="SHA256" path="sha256" :rule="{ required: true, message: '请输入SHA256', min: 64 }">
-          <NInput v-model:value="modalForm.sha256" placeholder="64位SHA256哈希" />
-        </NFormItem>
-      </NForm>
-    </CrudModal>
 
     <NModal v-model:show="uploadVisible" title="上传文档" preset="card" style="width:500px">
       <NSpace vertical :size="16">

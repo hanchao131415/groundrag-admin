@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { NAlert, NButton, NCard, NDivider, NEmpty, NInput, NSpace, NSpin, NTag, NText, useMessage } from 'naive-ui'
 
 import CommonPage from '@/components/page/CommonPage.vue'
@@ -25,6 +25,7 @@ onMounted(async () => {
     if (ragReady.value && pollTimer) { clearInterval(pollTimer); pollTimer = null }
   }, 3000)
 })
+onUnmounted(() => { if (pollTimer) { clearInterval(pollTimer); pollTimer = null } })
 
 async function doAsk() {
   if (!question.value.trim()) return
