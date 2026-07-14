@@ -1,5 +1,5 @@
 <script setup>
-import { h, onMounted, ref, resolveDirective, withDirectives } from 'vue'
+import { computed, h, onMounted, ref, resolveDirective, watch, withDirectives } from 'vue'
 import {
   NButton,
   NCheckbox,
@@ -58,6 +58,30 @@ const {
 
 const roleOption = ref([])
 const deptOption = ref([])
+const flatDepartmentOptions = computed(() => {
+  const departments = []
+  const visit = (options = []) => {
+    options.forEach((option) => {
+      departments.push({ id: option.id, name: option.name })
+      visit(option.children)
+    })
+  }
+  visit(deptOption.value)
+  return departments
+})
+const selectedDepartmentOptions = computed(() => {
+  const selectedIds = new Set(modalForm.value.department_ids ?? [])
+  return flatDepartmentOptions.value.filter((department) => selectedIds.has(department.id))
+})
+
+watch(
+  () => modalForm.value.department_ids,
+  (departmentIds = []) => {
+    if (!departmentIds.includes(modalForm.value.primary_department_id))
+      modalForm.value.primary_department_id = null
+  },
+  { deep: true }
+)
 const resetVisible = ref(false)
 const resetLoading = ref(false)
 const resetFormRef = ref(null)
@@ -155,10 +179,24 @@ const columns = [
   },
   {
     title: '部门',
-    key: 'dept.name',
+    key: 'departments',
     align: 'center',
-    width: 40,
-    ellipsis: { tooltip: true },
+    width: 80,
+    render(row) {
+      return h(
+        'span',
+        (row.departments ?? []).map((department) =>
+          h(
+            NTag,
+            {
+              type: department.is_primary ? 'success' : 'default',
+              style: { margin: '2px 3px' },
+            },
+            { default: () => `${department.name}${department.is_primary ? ' (主部门)' : ''}` }
+          )
+        )
+      )
+    },
   },
   {
     title: '超级用户',
@@ -224,9 +262,10 @@ const columns = [
               style: 'margin-right: 8px;',
               onClick: () => {
                 handleEdit(row)
-                modalForm.value.dept_id = row.dept?.id
+                modalForm.value.department_ids = [...(row.department_ids ?? [])]
+                modalForm.value.primary_department_id = row.primary_department_id ?? null
                 modalForm.value.role_ids = row.roles.map((e) => (e = e.id))
-                delete modalForm.value.dept
+                delete modalForm.value.departments
               },
             },
             {
@@ -300,7 +339,8 @@ async function handleUpdateDisable(row) {
     role_ids.push(e.id)
   })
   row.role_ids = role_ids
-  row.dept_id = row.dept?.id
+  row.department_ids = [...(row.department_ids ?? [])]
+  row.primary_department_id = row.primary_department_id ?? null
   try {
     await api.updateUser(row)
     $message?.success(row.is_active ? '已取消禁用该用户' : '已禁用该用户')
@@ -516,15 +556,27 @@ const validateAddUser = {
                 :default-value="true"
               />
             </NFormItem>
-            <NFormItem label="部门" path="dept_id">
+            <NFormItem label="部门" path="department_ids">
               <NTreeSelect
-                v-model:value="modalForm.dept_id"
+                v-model:value="modalForm.department_ids"
                 :options="deptOption"
                 key-field="id"
                 label-field="name"
                 placeholder="请选择部门"
+                :cascade="false"
                 clearable
                 default-expand-all
+                multiple
+              ></NTreeSelect>
+            </NFormItem>
+            <NFormItem label="主部门" path="primary_department_id">
+              <NTreeSelect
+                v-model:value="modalForm.primary_department_id"
+                :options="selectedDepartmentOptions"
+                key-field="id"
+                label-field="name"
+                placeholder="请选择主部门"
+                clearable
               ></NTreeSelect>
             </NFormItem>
           </NForm>
