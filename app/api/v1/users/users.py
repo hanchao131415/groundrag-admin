@@ -15,8 +15,8 @@ router = APIRouter()
 
 @router.get("/list", summary="查看用户列表")
 async def list_user(
-    page: int = Query(1, description="页码"),
-    page_size: int = Query(10, description="每页数量"),
+    page: int = Query(1, ge=1, description="页码"),
+    page_size: int = Query(10, ge=1, le=100, description="每页数量"),
     username: str = Query("", description="用户名称，用于搜索"),
     email: str = Query("", description="邮箱地址"),
     dept_id: int = Query(None, description="部门ID"),
@@ -28,9 +28,9 @@ async def list_user(
         q &= Q(email__contains=email)
     if dept_id is not None:
         q &= Q(user_departments__dept_id=dept_id)
-    query = user_controller.model.filter(q).distinct()
-    total = await query.count()
-    user_objs = await query.offset((page - 1) * page_size).limit(page_size)
+    total, user_objs = await user_controller.list_with_relations(
+        page=page, page_size=page_size, search=q
+    )
     data = [await user_controller.serialize_user(obj) for obj in user_objs]
     return SuccessExtra(data=data, total=total, page=page, page_size=page_size)
 

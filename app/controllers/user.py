@@ -3,6 +3,7 @@ from typing import Any, Optional
 
 from fastapi.exceptions import HTTPException
 from tortoise.backends.base.client import BaseDBAsyncClient
+from tortoise.expressions import Q
 
 from app.core.crud import CRUDBase
 from app.models.admin import Dept, Role, User
@@ -22,6 +23,18 @@ class UserController(CRUDBase[User, UserCreate, UserUpdate]):
 
     async def get_by_username(self, username: str) -> Optional[User]:
         return await self.model.filter(username=username).first()
+
+    async def list_with_relations(
+        self, page: int, page_size: int, search: Q = Q()
+    ) -> tuple[int, list[User]]:
+        query = self.model.filter(search).distinct()
+        total = await query.count()
+        users = await (
+            query.offset((page - 1) * page_size)
+            .limit(page_size)
+            .prefetch_related("roles", "user_departments__dept")
+        )
+        return total, users
 
     async def create_user(
         self, obj_in: UserCreate, using_db: BaseDBAsyncClient | None = None
@@ -118,8 +131,11 @@ class UserController(CRUDBase[User, UserCreate, UserUpdate]):
             await UserDepartment.bulk_create(links, using_db=using_db)
 
     async def serialize_user(self, user: User) -> dict[str, Any]:
-        data = await user.to_dict(m2m=True, exclude_fields=["password"])
-        links = await user.user_departments.all().prefetch_related("dept")
+        if not user.roles._fetched or not user.user_departments._fetched:
+            await user.fetch_related("roles", "user_departments__dept")
+        data = await user.to_dict(exclude_fields=["password"])
+        data["roles"] = [await role.to_dict() for role in user.roles]
+        links = list(user.user_departments)
         departments = [
             {"id": link.dept_id, "name": link.dept.name, "is_primary": link.is_primary}
             for link in links

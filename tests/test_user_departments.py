@@ -1,10 +1,12 @@
 from contextlib import asynccontextmanager
+import inspect
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 from pydantic import ValidationError
-from tortoise import Tortoise
+from tortoise import Tortoise, connections
 
 
 def user_create_payload(**overrides):
@@ -315,24 +317,21 @@ async def test_update_exactly_replaces_roles_and_preserves_password_hash(tortois
 async def test_user_response_contains_department_summary(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.controllers import user as user_module
 
+    class PrefetchedRelation(list):
+        _fetched = True
+
+    roles = PrefetchedRelation()
+    departments = PrefetchedRelation(
+        [
+            SimpleNamespace(dept_id=2, is_primary=True, dept=SimpleNamespace(name="Engineering")),
+            SimpleNamespace(dept_id=7, is_primary=False, dept=SimpleNamespace(name="Support")),
+        ]
+    )
     user = SimpleNamespace(
         to_dict=AsyncMock(return_value={"id": 9, "username": "operator"}),
-        user_departments=SimpleNamespace(
-            all=Mock(
-                return_value=SimpleNamespace(
-                    prefetch_related=AsyncMock(
-                        return_value=[
-                            SimpleNamespace(
-                                dept_id=2, is_primary=True, dept=SimpleNamespace(name="Engineering")
-                            ),
-                            SimpleNamespace(
-                                dept_id=7, is_primary=False, dept=SimpleNamespace(name="Support")
-                            ),
-                        ]
-                    )
-                )
-            )
-        ),
+        roles=roles,
+        user_departments=departments,
+        fetch_related=AsyncMock(),
     )
 
     result = await user_module.user_controller.serialize_user(user)
@@ -343,14 +342,66 @@ async def test_user_response_contains_department_summary(monkeypatch: pytest.Mon
         {"id": 2, "name": "Engineering", "is_primary": True},
         {"id": 7, "name": "Support", "is_primary": False},
     ]
+    user.fetch_related.assert_not_awaited()
 
 
-def test_list_endpoint_filters_through_user_department_and_deduplicates() -> None:
-    from pathlib import Path
+@pytest.mark.asyncio
+async def test_list_user_prefetches_relationships_filters_and_deduplicates(
+    tortoise_db, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.api.v1.users.users import list_user
+    from app.models.admin import Dept, Role, User
+    from app.models.rag import UserDepartment
 
-    source = Path("app/api/v1/users/users.py").read_text(encoding="utf-8")
+    role_one = await Role.create(name="role-one")
+    role_two = await Role.create(name="role-two")
+    dept_one = await Dept.create(name="dept-one")
+    dept_two = await Dept.create(name="dept-two")
+    first = await User.create(username="first", email="first@example.com", password="hash")
+    second = await User.create(username="second", email="second@example.com", password="hash")
+    third = await User.create(username="third", email="third@example.com", password="hash")
+    await first.roles.add(role_one, role_two)
+    await second.roles.add(role_two)
+    await UserDepartment.create(user=first, dept=dept_one, is_primary=True)
+    await UserDepartment.create(user=first, dept=dept_two, is_primary=False)
+    await UserDepartment.create(user=second, dept=dept_one, is_primary=True)
+    await UserDepartment.create(user=third, dept=dept_two, is_primary=True)
 
-    assert "user_departments__dept_id=dept_id" in source
-    assert ".distinct()" in source
-    assert "Q(dept_id=dept_id)" not in source
-    assert 'item.pop("dept_id"' not in source
+    connection = connections.get("sqlite")
+    execute_query = AsyncMock(wraps=connection.execute_query)
+    execute_query_dict = AsyncMock(wraps=connection.execute_query_dict)
+    monkeypatch.setattr(connection, "execute_query", execute_query)
+    monkeypatch.setattr(connection, "execute_query_dict", execute_query_dict)
+
+    response = await list_user(
+        page=1,
+        page_size=100,
+        username="",
+        email="",
+        dept_id=dept_one.id,
+    )
+
+    body = json.loads(response.body)
+    assert body["total"] == 2
+    assert [item["id"] for item in body["data"]] == [first.id, second.id]
+    first_result = body["data"][0]
+    assert first_result["department_ids"] == [dept_one.id, dept_two.id]
+    assert first_result["primary_department_id"] == dept_one.id
+    assert first_result["departments"] == [
+        {"id": dept_one.id, "name": "dept-one", "is_primary": True},
+        {"id": dept_two.id, "name": "dept-two", "is_primary": False},
+    ]
+    assert {role["id"] for role in first_result["roles"]} == {role_one.id, role_two.id}
+    assert execute_query.await_count + execute_query_dict.await_count <= 6
+
+
+def test_list_user_enforces_page_bounds() -> None:
+    from app.api.v1.users.users import list_user
+
+    parameters = inspect.signature(list_user).parameters
+    page_constraints = parameters["page"].default.metadata
+    page_size_constraints = parameters["page_size"].default.metadata
+
+    assert any(getattr(constraint, "ge", None) == 1 for constraint in page_constraints)
+    assert any(getattr(constraint, "ge", None) == 1 for constraint in page_size_constraints)
+    assert any(getattr(constraint, "le", None) == 100 for constraint in page_size_constraints)
