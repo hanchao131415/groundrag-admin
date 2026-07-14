@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 from tortoise import connections
 
+from app.rag.services.rag_runtime import rag_runtime
 from app.schemas.base import Fail, Success
 
 
@@ -21,10 +22,12 @@ async def live():
 @health_router.get("/ready")
 async def ready():
     try:
-        is_ready = await database_ready()
+        db_ready = await database_ready()
     except Exception:
-        is_ready = False
+        db_ready = False
 
-    if not is_ready:
-        return Fail(code=503, msg="Service Unavailable", data={"database": "unavailable"})
-    return Success(data={"database": "ready"})
+    rag_status = rag_runtime.status
+
+    if not db_ready:
+        return Fail(code=503, msg="Service Unavailable", data={"database": "unavailable", "rag": rag_status.__dict__})
+    return Success(data={"database": "ready", "rag": rag_status.__dict__})

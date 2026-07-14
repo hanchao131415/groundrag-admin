@@ -15,6 +15,10 @@ services:
       - "8000"
     volumes:
       - app-data:/app/data
+      - rag-documents:/app/data/docs
+      - rag-indexes:/app/data/vector_index
+      - rag-cache:/app/data/cache
+      - rag-traces:/app/data/traces
     healthcheck:
       test:
         - CMD
@@ -62,5 +66,9 @@ services:
 
 volumes:
   app-data:
+  rag-documents:
+  rag-indexes:
+  rag-cache:
+  rag-traces:
   caddy-data:
   caddy-config:
