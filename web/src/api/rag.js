@@ -21,4 +21,9 @@ export default {
 
   // Status
   getRagStatus: () => request.get('/rag/status'),
+
+  // Traces
+  getTraces: (params = {}) => request.get('/rag/traces', { params }),
+  getTraceDetail: (params = {}) => request.get(`/rag/traces/${params.trace_id}`),
+  getTraceStats: () => request.get('/rag/traces/stats'),
 }

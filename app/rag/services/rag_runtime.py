@@ -255,33 +255,40 @@ class RAGRuntime:
         question: str,
         *,
         department_ids: Optional[Sequence[int]] = None,
+        user: str = "",
     ) -> Dict[str, Any]:
         """Full RAG pipeline: retrieve context + generate answer.
 
         Returns a dict with: answer, sources, trace_id.
         """
+        from app.rag.modules.tracer import time_it, elapsed_ms
+
         if not self.is_ready:
             raise RuntimeError("RAG runtime is not ready")
         if self._generation is None:
             raise RuntimeError("Generation module is not available")
 
-        trace_id = ""
+        trace = None
         if self._tracer:
-            self._tracer.start()
-            trace_id = self._tracer.trace_id
+            trace = self._tracer.start(question, user=user)
+            trace_id = trace["trace_id"]
+        else:
+            trace_id = ""
 
         try:
+            t0 = time_it()
             docs = await self.retrieve(question, department_ids=department_ids)
-            if self._tracer:
-                self._tracer.step("retrieve", input_text=question[:200], output_count=len(docs))
+            if trace is not None:
+                self._tracer.step(trace, "retrieve", question[:200], f"{len(docs)} docs", elapsed_ms(t0))
 
+            t0 = time_it()
             answer = await self._generate(question, docs)
-            if self._tracer:
-                self._tracer.step("generate", input_text=question[:200])
-                self._tracer.finish("success")
-        except Exception:
-            if self._tracer:
-                self._tracer.finish("error")
+            if trace is not None:
+                self._tracer.step(trace, "generate", question[:200], answer[:200], elapsed_ms(t0))
+                self._tracer.finish(trace, answer, status="ok", provider=self._config.llm_provider)
+        except Exception as exc:
+            if trace is not None:
+                self._tracer.finish(trace, "", status="error", error=str(exc)[:500], provider=self._config.llm_provider)
             raise
 
         return {

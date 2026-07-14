@@ -72,6 +72,7 @@ class SearchService:
             result = await rag_runtime.ask(
                 question,
                 department_ids=dept_names if dept_names != ["*"] else None,
+                user=user.username,
             )
         except RuntimeError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
