@@ -6,7 +6,6 @@ from fastapi.routing import APIRoute
 from starlette.requests import Request
 
 from app.controllers.api import ApiController
-from app.core import dependency
 from app.core.dependency import PermissionControl
 from app.models.admin import Api
 
@@ -73,11 +72,21 @@ async def test_permission_rejects_wrong_http_method_for_route_template():
     assert exc_info.value.status_code == 403
 
 
-def test_request_route_template_falls_back_when_route_metadata_is_missing():
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "route",
+    [None, object(), type("Route", (), {"path_format": None})(), type("Route", (), {"path_format": ""})()],
+    ids=["missing-route", "missing-path-format", "none-path-format", "empty-path-format"],
+)
+async def test_permission_fails_closed_without_valid_route_template(route):
     request = make_request("GET", "/api/v1/health")
+    if route is not None:
+        request.scope["route"] = route
 
-    assert hasattr(dependency, "request_route_template")
-    assert dependency.request_route_template(request) == "/api/v1/health"
+    with pytest.raises(HTTPException, match="Permission denied") as exc_info:
+        await PermissionControl.has_permission(request, User([GrantedApi("GET", "/api/v1/health")]))
+
+    assert exc_info.value.status_code == 403
 
 
 def test_api_has_unique_method_path_constraint():

@@ -11,9 +11,10 @@ INVALID_TOKEN_DETAIL = "Invalid or expired access token"
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
-def request_route_template(request: Request) -> str:
+def request_route_template(request: Request) -> str | None:
     route = request.scope.get("route")
-    return getattr(route, "path_format", request.url.path)
+    path_format = getattr(route, "path_format", None)
+    return path_format if isinstance(path_format, str) and path_format else None
 
 
 def decode_access_token(token: str, secret: str, algorithm: str) -> dict:
