@@ -179,12 +179,12 @@ class KnowledgeBaseService:
                 knowledge_base = await KnowledgeBase.filter(id=knowledge_base_id).using_db(connection).first()
                 if knowledge_base is None:
                     raise _not_found()
-                if knowledge_base.is_deleted:
-                    return
                 existing_ids = await KnowledgeBaseDepartment.filter(
                     knowledge_base_id=knowledge_base_id
                 ).using_db(connection).values_list("dept_id", flat=True)
                 cls._require_all(scope, existing_ids)
+                if knowledge_base.is_deleted:
+                    return
                 knowledge_base.is_deleted = True
                 knowledge_base.deleted_at = datetime.now(UTC)
                 knowledge_base.deleted_by_id = user.id

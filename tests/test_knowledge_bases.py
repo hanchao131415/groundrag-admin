@@ -209,6 +209,94 @@ async def test_soft_delete_requires_all_existing_departments_and_is_idempotent(d
 
 
 @pytest.mark.asyncio
+async def test_deleted_knowledge_base_still_checks_old_department_scope(database) -> None:
+    managed = await Dept.create(name="deleted-managed")
+    outsider_department = await Dept.create(name="deleted-outsider")
+    owner = await make_user("deleted-owner", managed)
+    outsider = await make_user("deleted-outsider", outsider_department)
+    knowledge_base = await make_knowledge_base("already-deleted", managed)
+
+    await KnowledgeBaseService.delete(owner, knowledge_base.id)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await KnowledgeBaseService.delete(outsider, knowledge_base.id)
+    assert_not_found(exc_info)
+
+    await KnowledgeBaseService.delete(owner, knowledge_base.id)
+
+
+@pytest.mark.asyncio
+async def test_update_rolls_back_fields_and_links_when_new_link_insert_fails(database, monkeypatch) -> None:
+    old_department = await Dept.create(name="rollback-old")
+    new_department = await Dept.create(name="rollback-new")
+    user = await make_user("rollback-write", old_department, new_department)
+    knowledge_base = await make_knowledge_base("original", old_department)
+
+    async def fail_link_insert(*args, **kwargs):
+        raise OperationalError("injected link insert failure")
+
+    monkeypatch.setattr(KnowledgeBaseDepartment, "bulk_create", fail_link_insert)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await KnowledgeBaseService.update(
+            user,
+            knowledge_base.id,
+            KnowledgeBaseUpdate(
+                name="must-roll-back",
+                description="must-roll-back",
+                department_ids=[new_department.id],
+            ),
+        )
+
+    assert exc_info.value.status_code == 500
+    assert exc_info.value.detail == "DATABASE_ERROR"
+    persisted = await KnowledgeBase.get(id=knowledge_base.id)
+    assert persisted.name == "original"
+    assert persisted.description is None
+    assert await KnowledgeBaseDepartment.filter(knowledge_base_id=knowledge_base.id).values_list(
+        "dept_id", flat=True
+    ) == [old_department.id]
+
+
+@pytest.mark.asyncio
+async def test_create_rolls_back_parent_when_link_insert_fails(database, monkeypatch) -> None:
+    department = await Dept.create(name="create-rollback")
+    user = await make_user("create-rollback-user", department)
+
+    async def fail_link_insert(*args, **kwargs):
+        raise OperationalError("injected link insert failure")
+
+    monkeypatch.setattr(KnowledgeBaseDepartment, "bulk_create", fail_link_insert)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await KnowledgeBaseService.create(
+            user,
+            KnowledgeBaseCreate(name="must-not-exist", department_ids=[department.id]),
+        )
+
+    assert exc_info.value.status_code == 500
+    assert exc_info.value.detail == "DATABASE_ERROR"
+    assert not await KnowledgeBase.filter(name="must-not-exist").exists()
+
+
+@pytest.mark.asyncio
+async def test_list_paginates_with_stable_metadata_and_offset(database) -> None:
+    department = await Dept.create(name="pagination")
+    user = await make_user("pagination-user", department)
+    knowledge_bases = [
+        await make_knowledge_base(f"page-{index}", department)
+        for index in range(5)
+    ]
+
+    page = await KnowledgeBaseService.list(user, page=2, page_size=2)
+
+    assert [item.id for item in page.items] == [knowledge_bases[2].id, knowledge_bases[1].id]
+    assert page.total == 5
+    assert page.page == 2
+    assert page.page_size == 2
+
+
+@pytest.mark.asyncio
 async def test_superuser_can_manage_any_active_department(database) -> None:
     first = await Dept.create(name="first")
     second = await Dept.create(name="second")
