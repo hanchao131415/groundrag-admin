@@ -19,15 +19,25 @@ Design:
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, Dict, List, Optional, Sequence
+from typing import TYPE_CHECKING, Any, AsyncIterator, Dict, List, Optional, Sequence
 
-from app.models import RAGQueryLog
 from app.models.enums import RAGQueryStatus
 from app.rag.modules.config import DEFAULT_CONFIG
+
+if TYPE_CHECKING:
+    # 仅用于类型注解(配合 from __future__ import annotations,运行时不导入,
+    # 避免在 aerich 迁移等无 ML 依赖场景下强制加载 faiss/torch)
+    from app.rag.modules.cache_service import CacheService
+    from app.rag.modules.data_preparation import DataPreparationModule
+    from app.rag.modules.generation_integration import GenerationIntegrationModule
+    from app.rag.modules.index_construction import IndexConstructionModule
+    from app.rag.modules.retrieval_optimization import RetrievalOptimizationModule
+    from app.rag.modules.tracer import Tracer
 
 logger = logging.getLogger(__name__)
 
@@ -256,12 +266,14 @@ class RAGRuntime:
 
         k = top_k or self._config.top_k
 
+        # 注意:这里的 department_ids 实际是部门名字符串列表(引擎用名字而非 ID)。
+        # 超管传 None 表示全库检索;普通用户传 ["IT部","公共"] 等。
         if department_ids is not None and self._retrieval is not None:
             results = self._retrieval.permission_aware_search(
-                query, department_ids=list(department_ids), k=k
+                query, user_departments=list(department_ids), top_k=k
             )
         elif self._retrieval is not None:
-            results = self._retrieval.hybrid_search(query, k=k)
+            results = self._retrieval.hybrid_search(query, top_k=k)
         else:
             results = []
 
@@ -341,6 +353,136 @@ class RAGRuntime:
             "trace_id": trace_id,
         }
 
+    async def ask_stream(
+        self,
+        question: str,
+        *,
+        department_ids: Optional[Sequence[int]] = None,
+        user: str = "",
+    ) -> AsyncIterator[Dict[str, Any]]:
+        """流式 RAG 管线,以事件流形式产出(供 SSE 端点消费)。
+
+        事件序列:
+          1. {"type": "sources", "sources": [...]}   检索完成,立即下发来源
+          2. {"type": "token", "text": "..."}         逐块生成文本(可多次)
+          3. {"type": "done", "trace_id", "usage", "duration_ms"}  收尾
+
+        相比 ask(),把生成阶段拆成 token 流,前端可逐字渲染;检索与生成
+        的耗时、用量仍在 done 事件里汇总,并写入 query_log。
+
+        同步生成器 generate_answer_stream_with_usage(基于 chain.stream)
+        在线程内跑,token 经 asyncio.Queue 桥接到事件循环,避免阻塞。
+        """
+        from app.rag.modules.tracer import time_it, elapsed_ms
+        from langchain_core.documents import Document as LCDocument
+
+        if not self.is_ready:
+            yield {"type": "error", "detail": "RAG runtime is not ready"}
+            return
+        if self._generation is None:
+            yield {"type": "error", "detail": "Generation module is not available"}
+            return
+
+        # tracer 启动
+        trace = None
+        if self._tracer:
+            trace = self._tracer.start(question, user=user)
+            trace_id = trace["trace_id"]
+        else:
+            trace_id = ""
+
+        full_answer: List[str] = []
+        usage: Optional[Dict[str, int]] = None
+        t_retrieve = t_generate = 0.0
+        status = RAGQueryStatus.SUCCEEDED
+        docs: List[Dict[str, Any]] = []
+
+        try:
+            # ---- 阶段 1:检索 ----
+            t0 = time_it()
+            docs = await self.retrieve(question, department_ids=department_ids)
+            t_retrieve = elapsed_ms(t0)
+            if trace is not None:
+                self._tracer.step(trace, "retrieve", question[:200], f"{len(docs)} docs", t_retrieve)
+
+            sources = [
+                {
+                    "content": d["content"][:300],
+                    "source": d["source"],
+                    "score": d["score"],
+                    "department": d.get("department", ""),
+                }
+                for d in docs
+            ]
+            yield {"type": "sources", "sources": sources}
+
+            # ---- 阶段 2:流式生成 ----
+            # generate_answer_stream_with_usage 是同步生成器,放线程里跑,
+            # 用 asyncio.Queue 把每个 (text, usage) 桥接到当前事件循环。
+            context_docs = [
+                LCDocument(page_content=d["content"], metadata={"source": d["source"]})
+                for d in docs
+            ]
+            t0 = time_it()
+            q: asyncio.Queue = asyncio.Queue()
+
+            def _run_sync_stream():
+                try:
+                    for text, u in self._generation.generate_answer_stream_with_usage(question, context_docs):
+                        asyncio.run_coroutine_threadsafe(q.put(("data", text, u)), self._loop)
+                except Exception as exc:  # noqa: BLE001 - 透传到主协程
+                    asyncio.run_coroutine_threadsafe(q.put(("error", str(exc), None)), self._loop)
+                finally:
+                    asyncio.run_coroutine_threadsafe(q.put(("end", None, None)), self._loop)
+
+            self._loop = asyncio.get_running_loop()
+            task = self._loop.run_in_executor(None, _run_sync_stream)
+
+            while True:
+                kind, text, u = await q.get()
+                if kind == "end":
+                    break
+                if kind == "error":
+                    raise RuntimeError(text)
+                if text:
+                    full_answer.append(text)
+                    yield {"type": "token", "text": text}
+                if u is not None:
+                    usage = u
+
+            await task  # 确保 executor 任务收尾
+            t_generate = elapsed_ms(t0)
+
+            answer = "".join(full_answer)
+            if trace is not None:
+                self._tracer.step(trace, "generate", question[:200], answer[:200], t_generate)
+                self._tracer.finish(trace, answer, status="ok", provider=self._config.llm_provider)
+
+        except Exception as exc:
+            status = RAGQueryStatus.FAILED
+            if trace is not None:
+                self._tracer.finish(trace, "", status="error", error=str(exc)[:500], provider=self._config.llm_provider)
+            await self._write_query_log(
+                trace_id=trace["trace_id"] if trace else "",
+                question=question, user=user, docs=[],
+                trace=trace or {}, status=RAGQueryStatus.FAILED,
+            )
+            yield {"type": "error", "detail": str(exc)[:500]}
+            return
+
+        # ---- 阶段 3:写日志 + done ----
+        await self._write_query_log(
+            trace_id=trace["trace_id"] if trace else "",
+            question=question, user=user, docs=docs,
+            trace=trace or {}, status=status,
+        )
+        yield {
+            "type": "done",
+            "trace_id": trace_id,
+            "usage": usage,
+            "duration_ms": {"retrieve": round(t_retrieve, 1), "generate": round(t_generate, 1)},
+        }
+
     async def _generate(self, question: str, docs: List[Dict[str, Any]]) -> str:
         if self._generation is None:
             return ""
@@ -353,10 +495,15 @@ class RAGRuntime:
     # ------------------------------------------------------------------
 
     def cache_lookup(self, question: str, department_ids: Optional[Sequence[int]] = None) -> Optional[str]:
+        """查缓存,命中返回答案字符串,未命中返回 None。
+
+        对接 CacheService.get(返回 {"answer":...} dict),这里取 answer 字段。
+        部门签名由 CacheService 内部按 departments 计算(权限隔离),无需在此算。
+        """
         if self._cache is None:
             return None
-        perm_sig = _department_signature(department_ids)
-        return self._cache.lookup(question, perm_sig=perm_sig)
+        hit = self._cache.get(question, departments=list(department_ids) if department_ids else None)
+        return hit["answer"] if hit else None
 
     def cache_store(
         self,
@@ -364,10 +511,10 @@ class RAGRuntime:
         answer: str,
         department_ids: Optional[Sequence[int]] = None,
     ) -> None:
+        """存缓存。部门签名由 CacheService 内部按 departments 计算。"""
         if self._cache is None:
             return
-        perm_sig = _department_signature(department_ids)
-        self._cache.store(question, answer, perm_sig=perm_sig)
+        self._cache.put(question, answer, departments=list(department_ids) if department_ids else None)
 
     # ------------------------------------------------------------------
     # Index management
@@ -475,7 +622,7 @@ def _short_error(exc: Exception) -> str:
     msg = str(exc).split("\n")[0]  # first line only
     # Translate common cryptic errors
     if "extra_items" in msg:
-        return "需要 Python 3.13+，请运行: uv python install 3.13 && uv sync"
+        return "依赖版本不匹配,请运行: uv sync --extra rag 重新安装 RAG 依赖"
     return msg[:200]
 
 

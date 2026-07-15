@@ -40,7 +40,7 @@ from typing import List, Dict, Any      # 类型注解，IDE 提示 + 可读性�
 #   优点：尽量沿语义边界切，比固定长度切分质量高
 # MarkdownHeaderTextSplitter：按 Markdown 标题(#/##/###)切分（本项目实际未在主流程使用，
 #   保留导入是因为部分企业文档是结构化 MD，可作为切分增强手段）
-from langchain_text_splitters import RecursiveCharacterTextSplitter, MarkdownHeaderTextSplitter
+from langchain_text_splitters import RecursiveCharacterTextSplitter
 # Document：LangChain 的标准文档载体，就俩字段：
 #   page_content: str   —— 文本内容（要被 embedding 的东西）
 #   metadata: dict      —— 任意元数据（source/page/department 等，检索过滤和引用溯源全靠它）
@@ -74,7 +74,6 @@ def _transpose_comparison_table(df):
 
     这样每行变成一个 GPU 型号的完整描述，用户搜"GB200 显存"能直接命中。
     """
-    import pandas as pd  # 局部导入：pandas 重，只在用到时加载，避免拖慢模块导入
     first_col = df.columns[0]  # 第一列（如 "GPU型号"，这是真正的"属性名"列）
     # set_index：把第一列变成行索引；.T：转置（行列互换）
     # 效果：原来的列名(GB200/B200/..)变成了新的第一列，原来的行变成了新列名

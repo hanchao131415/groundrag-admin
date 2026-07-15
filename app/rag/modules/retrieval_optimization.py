@@ -15,11 +15,10 @@
 
 # ---- 标准库导入（块注释一笔带过）----
 import logging          # 日志，全程打详细检索轨迹便于排查
-import os
 import pickle           # BM25 索引持久化用，省去每次启动重建的开销
 import hashlib          # 算 content_hash / chunk_id 兜底，用于去重
 from pathlib import Path  # 跨平台路径，拼 bm25_index.pkl 位置
-from typing import List, Dict, Any, Callable
+from typing import List, Dict, Any
 
 # ---- 第三方库导入 ----
 import jieba            # 中文分词，BM25 在中文上唯一的救命稻草
@@ -486,7 +485,6 @@ class RetrievalOptimizationModule:
         bm25_docs = self.bm25_retriever.invoke(query)
 
         # ---- 可观测：打印两路召回结果（带 chunk 区分，便于排查召回质量）----
-        v_detail = [(d.metadata.get("source", "?") + f"#{d.metadata.get('chunk_index','?')}[{d.metadata.get('block_type','text')}]", d.metadata.get("vector_sim", 0)) for d in vector_docs]
         logger.info(f"  [向量召回] cosine≥{score_threshold}: {len(vector_docs)} 个:")
         for d in vector_docs:
             logger.info(f"      sim={d.metadata['vector_sim']:.3f}  {_fmt_chunks([d])[0]}")
@@ -530,7 +528,7 @@ class RetrievalOptimizationModule:
             kept = [d for d in candidates if d.metadata.get("rerank_score", 0) >= rerank_threshold]
             final = kept[:top_k]
             logger.info(f"  [Rerank精排] 阈值≥{rerank_threshold} 过滤: {len(candidates)}→{len(kept)}→返回{len(final)}")
-            logger.info(f"  [最终返回]:")
+            logger.info("  [最终返回]:")
             for d in final:
                 logger.info(f"      rerank={d.metadata.get('rerank_score',0):.3f}  {_fmt_chunks([d])[0]}")
             return final

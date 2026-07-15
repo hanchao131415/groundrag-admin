@@ -14,7 +14,6 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, Optional
 
-from tortoise.functions import Avg, Sum
 
 from app.models import RAGQueryLog
 from app.models.enums import RAGQueryStatus

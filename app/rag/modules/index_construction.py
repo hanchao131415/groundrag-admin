@@ -212,7 +212,8 @@ class IndexConstructionModule:
         Returns:
             (vectorstore, has_changes) — has_changes=True 时需清缓存(坑29:缓存一致性)
         """
-        import hashlib, json
+        import hashlib
+        import json
         # hash 记录单独存成一个 json 文件（与 FAISS 索引同目录），
         # 形如 {"源文件#chunk序号": "md5内容指纹"}。下次启动时读它做对比。
         hash_file = Path(self.index_save_path) / "chunk_hashes.json"

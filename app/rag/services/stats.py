@@ -7,8 +7,6 @@ from typing import Any, Dict, List
 
 from tortoise import Tortoise
 
-from app.models import RAGEvalSample, RAGQueryLog
-from app.models.enums import RAGQueryStatus
 
 
 async def dashboard() -> Dict[str, Any]:

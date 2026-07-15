@@ -23,7 +23,7 @@ import hashlib
 import logging
 import threading
 from pathlib import Path
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, List
 
 # 模块级 logger：随调用方日志配置统一输出，不在此处配 handler
 logger = logging.getLogger(__name__)

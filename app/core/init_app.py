@@ -46,6 +46,9 @@ def make_middlewares():
                 "/api/v1/health",
                 "/api/v1/rag/status",
                 "/api/v1/rag/traces",
+                # SSE 流式响应不能被 BaseHTTPMiddleware 缓冲(会破坏流 + 触发 UnicodeDecodeError),
+                # 必须排除审计中间件
+                "/api/v1/rag/chat/stream",
             ],
         ),
     ]

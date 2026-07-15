@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import List
+from typing import Any, AsyncIterator, Dict, List
 
 from fastapi import HTTPException
 
@@ -91,3 +91,40 @@ class SearchService:
             sources=sources,
             trace_id=result.get("trace_id", ""),
         )
+
+    @classmethod
+    async def chat_stream(
+        cls, user: User, question: str, top_k: int = 3
+    ) -> AsyncIterator[Dict[str, Any]]:
+        """流式 RAG 管线(SSE 用)。
+
+        缓存命中:下发一个 done 事件(整段答案),标注 cache-hit。
+        未命中:透传 rag_runtime.ask_stream 的事件流,并在结束后写回缓存。
+        """
+        if not rag_runtime.is_ready:
+            raise HTTPException(status_code=503, detail="RAG service is not ready")
+
+        dept_names = await cls._department_names(user)
+        dept_arg = dept_names if dept_names != ["*"] else None
+
+        cached = rag_runtime.cache_lookup(question, dept_arg)
+        if cached:
+            yield {
+                "type": "done",
+                "answer": cached,
+                "trace_id": "cache-hit",
+                "cached": True,
+            }
+            return
+
+        full_answer: List[str] = []
+        async for event in rag_runtime.ask_stream(
+            question, department_ids=dept_arg, user=user.username
+        ):
+            if event["type"] == "token":
+                full_answer.append(event["text"])
+            yield event
+
+        # 写回缓存(只在正常结束时)
+        if full_answer:
+            rag_runtime.cache_store(question, "".join(full_answer), dept_arg)

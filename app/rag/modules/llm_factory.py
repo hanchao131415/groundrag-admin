@@ -25,7 +25,7 @@ LLM 工厂（工厂模式 + 注册表 + 实例缓存）
 import hashlib
 import logging
 # typing：Callable 给适配器签名定类型，Dict/Tuple 给容器定类型，让 IDE/类型检查更准。
-from typing import Callable, Dict, Optional, Tuple
+from typing import Callable, Dict, Tuple
 
 # LangChain 的所有聊天模型基类：工厂返回类型统一为它，调用方拿到后可用通用接口 invoke/astream。
 from langchain_core.language_models import BaseChatModel
