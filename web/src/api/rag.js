@@ -1,4 +1,66 @@
 import { request } from '@/utils'
+import { getToken } from '@/utils/auth'
+
+/**
+ * 流式问答(SSE)。axios 不支持流式响应,用原生 fetch + ReadableStream 手动解析 SSE。
+ *
+ * @param {string} question
+ * @param {number} topK
+ * @returns {AsyncGenerator<{type: string, [key: string]: any}>} 逐事件 yield
+ *   - {type: 'sources', sources: []}
+ *   - {type: 'token', text: string}
+ *   - {type: 'done', trace_id?, usage?, duration_ms?, answer?(缓存命中), cached?}
+ *   - {type: 'error', detail: string}
+ */
+export async function* chatStream(question, topK = 3) {
+  const res = await fetch('/api/v1/rag/chat/stream', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${getToken()}`,
+    },
+    body: JSON.stringify({ question, top_k: topK }),
+  })
+
+  if (!res.ok) {
+    const detail = await res.text().catch(() => res.statusText)
+    throw { response: { status: res.status, data: { detail } } }
+  }
+
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+
+    // SSE 以空行分隔消息;循环切出完整消息
+    let sep
+    while ((sep = buffer.indexOf('\n\n')) !== -1) {
+      const raw = buffer.slice(0, sep)
+      buffer = buffer.slice(sep + 2)
+      const event = parseSse(raw)
+      if (event) yield event
+    }
+  }
+}
+
+function parseSse(raw) {
+  let type = null
+  let dataStr = ''
+  for (const line of raw.split('\n')) {
+    if (line.startsWith('event:')) type = line.slice(6).trim()
+    else if (line.startsWith('data:')) dataStr += line.slice(5).trim()
+  }
+  if (!type) return null
+  try {
+    return JSON.parse(dataStr)
+  } catch {
+    return { type, raw: dataStr }
+  }
+}
 
 export default {
   // Knowledge bases

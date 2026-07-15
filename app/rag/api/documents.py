@@ -5,7 +5,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 
 from app.core.dependency import DependAuth, DependPermission
 from app.models import User
-from app.rag.schemas.documents import DocumentCreate, DocumentPage, DocumentRead, DocumentUpdate
+from app.rag.schemas.documents import DocumentCreate, DocumentRead, DocumentUpdate
 from app.rag.services.documents import DocumentService
 from app.schemas.base import Success
 

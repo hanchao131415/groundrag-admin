@@ -1,6 +1,9 @@
 """RAG search and chat endpoints."""
 
+import json
+
 from fastapi import APIRouter
+from fastapi.responses import StreamingResponse
 
 from app.core.dependency import DependAuth, DependPermission
 from app.models import User
@@ -20,3 +23,35 @@ async def search_knowledge(data: SearchRequest, current_user: User = DependAuth)
 async def rag_chat(data: ChatRequest, current_user: User = DependAuth) -> ChatResponse:
     """Full RAG pipeline: retrieve context + generate answer with citations."""
     return await SearchService.chat(current_user, data.question, data.top_k)
+
+
+def _sse(event_type: str, data: dict) -> str:
+    """格式化一条 SSE 消息: event 行 + data 行(JSON)。"""
+    return f"event: {event_type}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+@router.post("/rag/chat/stream", summary="RAG chat with streaming generation (SSE)")
+async def rag_chat_stream(data: ChatRequest, current_user: User = DependAuth) -> StreamingResponse:
+    """流式 RAG 问答(Server-Sent Events)。
+
+    事件序列:
+      - event: sources  → 检索到的来源文档数组(立即下发)
+      - event: token    → 生成文本块(可多次,逐字流入)
+      - event: done     → trace_id / 用量 / 耗时(或缓存命中的整段答案)
+      - event: error    → 异常信息
+    """
+    async def event_source():
+        try:
+            async for event in SearchService.chat_stream(current_user, data.question, data.top_k):
+                yield _sse(event["type"], event)
+        except Exception as exc:  # noqa: BLE001 - SSE 流不能让异常裸抛,转成 error 事件
+            yield _sse("error", {"type": "error", "detail": str(exc)[:500]})
+
+    return StreamingResponse(
+        event_source(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",  # 禁用 Nginx/Caddy 缓冲,确保 token 实时下发
+        },
+    )
