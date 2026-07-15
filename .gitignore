@@ -20,3 +20,21 @@ db.sqlite3-wal
 
 .DS_Store
 ._.DS_Store
+
+# ---- 运行时数据(本机运行产物,不入库;但保留 data/docs/ 下的示例文档供演示)----
+/data/db.sqlite3*
+/data/cache/
+/data/traces/
+/data/vector_index/
+
+# ---- 测试/工具临时产物 ----
+.coverage
+htmlcov/
+.zcode/
+
+# ---- AI / 开发过程文档(本地保留用于指导 AI,不推送到 GitHub)----
+# 这些是内部工作指令和设计过程,不是给面试官看的展示内容
+AGENTS.md
+CODING_STANDARDS.md
+docs/design/
+docs/superpowers/
