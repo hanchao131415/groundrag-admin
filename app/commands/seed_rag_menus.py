@@ -26,6 +26,9 @@ RAG_APIS = [
     ("GET", "/api/v1/rag/stats/dashboard", "统计仪表板"),
     ("POST", "/api/v1/rag/search", "知识搜索"),
     ("POST", "/api/v1/rag/chat", "智能问答"),
+    ("POST", "/api/v1/rag/chat/stream", "流式问答"),
+    ("POST", "/api/v1/rag/index/build", "构建索引"),
+    ("GET", "/api/v1/rag/index/info", "索引信息"),
     ("GET", "/api/v1/rag/knowledge-bases", "知识库列表"),
     ("POST", "/api/v1/rag/knowledge-bases", "创建知识库"),
     ("GET", "/api/v1/rag/knowledge-bases/{knowledge_base_id}", "知识库详情"),
@@ -33,9 +36,22 @@ RAG_APIS = [
     ("DELETE", "/api/v1/rag/knowledge-bases/{knowledge_base_id}", "删除知识库"),
     ("GET", "/api/v1/rag/documents", "文档列表"),
     ("POST", "/api/v1/rag/documents", "创建文档"),
+    ("POST", "/api/v1/rag/documents/upload", "上传文档"),
     ("GET", "/api/v1/rag/documents/{document_id}", "文档详情"),
     ("PUT", "/api/v1/rag/documents/{document_id}", "更新文档"),
     ("DELETE", "/api/v1/rag/documents/{document_id}", "删除文档"),
+]
+
+# 普通用户可访问的 RAG 只读/查询类 API(method, path)。
+# 管理类操作(增删知识库/文档、构建索引)不授予,保持最小权限。
+RAG_READONLY_APIS = [
+    ("GET", "/api/v1/rag/status"),
+    ("GET", "/api/v1/rag/stats/dashboard"),
+    ("POST", "/api/v1/rag/search"),
+    ("POST", "/api/v1/rag/chat"),
+    ("POST", "/api/v1/rag/chat/stream"),
+    ("GET", "/api/v1/rag/knowledge-bases"),
+    ("GET", "/api/v1/rag/documents"),
 ]
 
 
@@ -81,6 +97,29 @@ async def seed() -> None:
             await conn.execute_query("INSERT INTO role_api (role_id, api_id) VALUES (1, ?)", [api["id"]])
             role_api_count += 1
     print(f"Granted {role_api_count} APIs to admin role")
+
+    # 给普通用户角色(role_id=2)授予 RAG 只读权限,使其能使用搜索/问答演示部门隔离。
+    # 管理类操作(增删知识库/文档、构建索引)不授予,保持最小权限原则。
+    user_role = await conn.execute_query("SELECT id FROM role WHERE name='普通用户'")
+    if user_role[1]:
+        user_role_id = user_role[1][0]["id"]
+        user_api_count = 0
+        for method, path in RAG_READONLY_APIS:
+            api_row = await conn.execute_query(
+                "SELECT id FROM api WHERE method=? AND path=?", [method, path]
+            )
+            if not api_row[1]:
+                continue
+            api_id = api_row[1][0]["id"]
+            exists = await conn.execute_query(
+                "SELECT 1 FROM role_api WHERE role_id=? AND api_id=?", [user_role_id, api_id]
+            )
+            if not exists[1]:
+                await conn.execute_query(
+                    "INSERT INTO role_api (role_id, api_id) VALUES (?, ?)", [user_role_id, api_id]
+                )
+                user_api_count += 1
+        print(f"Granted {user_api_count} readonly RAG APIs to normal-user role")
 
     # Grant RAG menus to admin role (role_id=1)
     rag_menu_rows = await conn.execute_query("SELECT id FROM menu WHERE parent_id IN (SELECT id FROM menu WHERE name='知识管理') OR name='知识管理'")

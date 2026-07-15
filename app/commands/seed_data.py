@@ -53,6 +53,18 @@ async def seed() -> None:
         await UserDepartment.create(user=lisi, dept=public, using_db=conn)
         await UserDepartment.create(user=wangwu, dept=hr, using_db=conn)
 
+        # User-Role links: admin 绑管理员角色,其余绑普通用户角色(role 由 init_roles 创建)。
+        # 不绑定的话普通用户登录后无任何 API 权权,无法演示部门隔离。
+        await conn.execute_query(
+            "INSERT INTO user_role (user_id, role_id) SELECT ?, id FROM role WHERE name=?",
+            [admin.id, "管理员"]
+        )
+        for u in (zhangsan, lisi, wangwu):
+            await conn.execute_query(
+                "INSERT INTO user_role (user_id, role_id) SELECT ?, id FROM role WHERE name=?",
+                [u.id, "普通用户"]
+            )
+
         # Knowledge Bases
         kb_it = await KnowledgeBase.create(name="IT基础知识库", description="IDC、服务器、网络、GPU等IT基础设施知识", is_enabled=True, using_db=conn)
         kb_finance = await KnowledgeBase.create(name="财务制度库", description="报销、预算、采购等财务管理制度", is_enabled=True, using_db=conn)
