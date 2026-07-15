@@ -7,22 +7,25 @@ from fastapi.responses import StreamingResponse
 
 from app.core.dependency import DependAuth, DependPermission
 from app.models import User
-from app.rag.schemas.search import ChatRequest, ChatResponse, SearchRequest, SearchResponse
+from app.rag.schemas.search import ChatRequest, SearchRequest
 from app.rag.services.search import SearchService
+from app.schemas.base import Success
 
 router = APIRouter(dependencies=[DependPermission], tags=["rag-search"])
 
 
-@router.post("/rag/search", response_model=SearchResponse, summary="Department-scoped knowledge search")
-async def search_knowledge(data: SearchRequest, current_user: User = DependAuth) -> SearchResponse:
+@router.post("/rag/search", summary="Department-scoped knowledge search")
+async def search_knowledge(data: SearchRequest, current_user: User = DependAuth):
     """Retrieve relevant documents across authorized departments (no LLM generation)."""
-    return await SearchService.search(current_user, data.query, data.top_k)
+    result = await SearchService.search(current_user, data.query, data.top_k)
+    return Success(data=result.model_dump())
 
 
-@router.post("/rag/chat", response_model=ChatResponse, summary="RAG chat with generation")
-async def rag_chat(data: ChatRequest, current_user: User = DependAuth) -> ChatResponse:
+@router.post("/rag/chat", summary="RAG chat with generation")
+async def rag_chat(data: ChatRequest, current_user: User = DependAuth):
     """Full RAG pipeline: retrieve context + generate answer with citations."""
-    return await SearchService.chat(current_user, data.question, data.top_k)
+    result = await SearchService.chat(current_user, data.question, data.top_k)
+    return Success(data=result.model_dump())
 
 
 def _sse(event_type: str, data: dict) -> str:

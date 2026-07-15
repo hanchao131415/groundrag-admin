@@ -49,6 +49,8 @@ def make_middlewares():
                 # SSE 流式响应不能被 BaseHTTPMiddleware 缓冲(会破坏流 + 触发 UnicodeDecodeError),
                 # 必须排除审计中间件
                 "/api/v1/rag/chat/stream",
+                # 文件上传:multipart 二进制 body 被审计中间件解码会触发 UnicodeDecodeError
+                "/api/v1/rag/documents/upload",
             ],
         ),
     ]

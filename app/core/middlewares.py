@@ -109,7 +109,9 @@ class HttpAuditLogMiddleware(BaseHTTPMiddleware):
             try:
                 body = await request.json()
                 args.update(body)
-            except json.JSONDecodeError:
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                # UnicodeDecodeError: multipart 二进制文件上传,body 非 UTF-8 文本,
+                # 降级走 form 解析,只记录文件名等元数据,不读二进制内容。
                 try:
                     body = await request.form()
                     # args.update(body)

@@ -4,6 +4,11 @@
       <slot name="queryBar" />
     </QueryBar>
 
+    <!-- 表格头部操作区:放"新建/上传/构建索引"等按钮 -->
+    <div v-if="$slots.tableHeader" mb-20>
+      <slot name="tableHeader" />
+    </div>
+
     <n-data-table
       :remote="remote"
       :loading="loading"

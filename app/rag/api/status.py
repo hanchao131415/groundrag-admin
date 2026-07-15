@@ -3,6 +3,7 @@
 from fastapi import APIRouter
 
 from app.rag.services.rag_runtime import rag_runtime
+from app.schemas.base import Success
 
 router = APIRouter(tags=["rag"])
 
@@ -11,7 +12,7 @@ router = APIRouter(tags=["rag"])
 async def rag_status():
     """Report RAG subsystem health — does not require authentication."""
     status = rag_runtime.status
-    return {
+    return Success(data={
         "ready": status.ready,
         "embedding_model": status.embedding_model,
         "index_loaded": status.index_loaded,
@@ -19,4 +20,4 @@ async def rag_status():
         "index_path": status.index_path,
         "department_count": status.department_count,
         "errors": status.errors,
-    }
+    })

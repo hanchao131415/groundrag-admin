@@ -105,7 +105,7 @@ watch(uploadKb, (kbId) => {
 onMounted(() => {
   $table.value?.handleSearch()
   ragApi.getKnowledgeBases({ page_size: 200 }).then((res) => {
-    const items = res.data?.items || []
+    const items = res.data || []
     _kbList.value = items
     kbOptions.value = items.map((kb) => ({ label: kb.name, value: kb.id }))
     items.forEach(kb => { kbMap.value[kb.id] = kb.name })
@@ -151,10 +151,10 @@ const columns = [
       </template>
       <template #tableHeader>
         <NSpace>
-          <NButton type="primary" @click="uploadVisible = true" v-permission="['rag-documents:create']">
+          <NButton type="primary" @click="uploadVisible = true" v-permission="'post/api/v1/rag/documents/upload'">
             <TheIcon icon="material-symbols:upload" :size="18" class="mr-1" />上传文件
           </NButton>
-          <NButton type="warning" :loading="building" @click="buildIndex" v-permission="['rag-indexing:create']">
+          <NButton type="warning" :loading="building" @click="buildIndex" v-permission="'post/api/v1/rag/index/build'">
             <TheIcon icon="material-symbols:build" :size="18" class="mr-1" />构建索引
           </NButton>
         </NSpace>

@@ -45,7 +45,8 @@ async def test_rag_status_is_public():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.get("/api/v1/rag/status")
     assert response.status_code == 200
-    assert "ready" in response.json()
+    # 统一响应格式后,ready 在 data 字段内。值取决于磁盘索引状态,只验证类型不断言具体值。
+    assert isinstance(response.json()["data"]["ready"], bool)
 
 
 @pytest.mark.asyncio
