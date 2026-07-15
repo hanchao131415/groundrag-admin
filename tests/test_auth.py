@@ -202,7 +202,9 @@ async def test_audit_identity_uses_authorization_bearer_not_custom_token(monkeyp
 
 
 def test_frontend_interceptor_writes_standard_authorization_header_only():
-    source = Path("web/src/utils/http/interceptors.js").read_text(encoding="utf-8")
+    # 基于 __file__ 定位,不依赖 cwd,CI/IDE 任意启动目录都能跑
+    interceptors = Path(__file__).resolve().parents[1] / "web" / "src" / "utils" / "http" / "interceptors.js"
+    source = interceptors.read_text(encoding="utf-8")
 
     assert "config.headers.Authorization = `Bearer ${token}`" in source
     assert "config.headers.token" not in source

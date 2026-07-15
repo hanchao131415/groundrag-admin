@@ -251,11 +251,13 @@ async def test_normal_route_persists_recursively_redacted_audit_data(monkeypatch
 def test_audit_middleware_registers_sensitive_and_streaming_exclusions():
     audit = next(item for item in make_middlewares() if item.cls is HttpAuditLogMiddleware)
 
+    # 登录、文档、健康检查、RAG 状态/追踪(诊断端点)不打审计日志;
+    # chat / documents 等业务写操作必须审计,故不在排除集合内。
     assert set(audit.kwargs["exclude_paths"]) >= {
         "/api/v1/base/access_token",
         "/docs",
         "/openapi.json",
         "/api/v1/health",
-        "/api/v1/rag/documents",
-        "/api/v1/rag/chat",
+        "/api/v1/rag/status",
+        "/api/v1/rag/traces",
     }

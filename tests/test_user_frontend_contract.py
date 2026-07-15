@@ -1,8 +1,10 @@
 import re
 from pathlib import Path
 
-
-USER_VIEW = Path("web/src/views/system/user/index.vue")
+# 基于测试文件位置定位项目资源,避免依赖当前工作目录(cwd)。
+# tests/ 在项目根下,parents[1] 即项目根。
+_PROJECT_ROOT = Path(__file__).resolve().parents[1]
+USER_VIEW = _PROJECT_ROOT / "web" / "src" / "views" / "system" / "user" / "index.vue"
 
 
 def user_view_source() -> str:

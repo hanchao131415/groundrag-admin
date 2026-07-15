@@ -99,7 +99,8 @@ async def test_reset_password_preserves_superuser_guard(monkeypatch: pytest.Monk
 
 
 def test_frontend_reset_requires_password_confirmation_and_never_discloses_default() -> None:
-    source = Path("web/src/views/system/user/index.vue").read_text(encoding="utf-8")
+    user_view = Path(__file__).resolve().parents[1] / "web" / "src" / "views" / "system" / "user" / "index.vue"
+    source = user_view.read_text(encoding="utf-8")
 
     assert "new_password" in source
     assert "confirm_password" in source
