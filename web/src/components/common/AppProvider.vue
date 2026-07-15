@@ -1,8 +1,8 @@
 <template>
   <n-config-provider
     wh-full
-    :locale="zhCN"
-    :date-locale="dateZhCN"
+    :locale="naiveLocale"
+    :date-locale="naiveDateLocale"
     :theme="appStore.isDark ? darkTheme : undefined"
     :theme-overrides="naiveThemeOverrides"
   >
@@ -20,10 +20,12 @@
 </template>
 
 <script setup>
-import { defineComponent, h } from 'vue'
+import { computed, defineComponent, h } from 'vue'
 import {
   zhCN,
   dateZhCN,
+  enUS,
+  dateEnUS,
   darkTheme,
   useLoadingBar,
   useDialog,
@@ -37,6 +39,10 @@ import { naiveThemeOverrides } from '~/settings'
 import { useAppStore } from '@/store'
 
 const appStore = useAppStore()
+
+// Naive UI 组件语言随 i18n locale 联动（cn → 中文，其他 → 英文）
+const naiveLocale = computed(() => (appStore.locale === 'cn' ? zhCN : enUS))
+const naiveDateLocale = computed(() => (appStore.locale === 'cn' ? dateZhCN : dateEnUS))
 
 function setupCssVar() {
   const common = naiveThemeOverrides.common

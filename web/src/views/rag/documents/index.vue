@@ -1,16 +1,15 @@
 <script setup>
 import { h, onMounted, ref, watch } from 'vue'
-import { NButton, NForm, NFormItem, NInput, NInputNumber, NModal, NPopconfirm, NSelect, NSpace, NTag, NText, NUpload, useMessage } from 'naive-ui'
+import { NButton, NForm, NFormItem, NInput, NModal, NPopconfirm, NSelect, NSpace, NTag, NUpload, useMessage } from 'naive-ui'
 
 import CommonPage from '@/components/page/CommonPage.vue'
 import QueryBarItem from '@/components/query-bar/QueryBarItem.vue'
-import CrudModal from '@/components/table/CrudModal.vue'
 import CrudTable from '@/components/table/CrudTable.vue'
 import TheIcon from '@/components/icon/TheIcon.vue'
 
-import { useCRUD } from '@/composables'
 import ragApi from '@/api/rag'
 import api from '@/api'
+import { formatSize } from '@/utils/format'
 
 defineOptions({ name: '文档管理' })
 
@@ -40,50 +39,24 @@ const statusTypes = {
   error: 'error',
 }
 
-const {
-  modalVisible, modalTitle, modalLoading, handleSave,
-  modalForm, modalFormRef, handleEdit, handleDelete, handleAdd,
-} = useCRUD({
-  name: '文档',
-  initForm: { knowledge_base_id: null, dept_id: null, filename: '', media_type: 'application/pdf', byte_size: 0, sha256: '' },
-  doCreate: ragApi.createDocument,
-  doUpdate: (data) => ragApi.updateDocument({ ...data, id: data.id }),
-  doDelete: (params) => ragApi.deleteDocument({ id: params.id }),
-  refresh: () => $table.value?.handleSearch(),
-})
-
-onMounted(() => {
-  $table.value?.handleSearch()
-  ragApi.getKnowledgeBases({ page_size: 200 }).then((res) => {
-    const items = res.data?.items || []
-    // Store full KB objects with department_ids for filtering
-    _kbList.value = items
-    kbOptions.value = items.map((kb) => ({ label: kb.name, value: kb.id }))
-    items.forEach(kb => { kbMap.value[kb.id] = kb.name })
-  })
-  api.getDepts().then((res) => {
-    _allDepts.value = (res.data || []).filter(d => !d.is_deleted).map((d) => ({ label: d.name, value: d.id }))
-    deptOptions.value = [..._allDepts.value]
-  })
-})
-
+// 知识库/部门下拉数据(部门按所选 KB 的 department_ids 过滤)
 const _kbList = ref([])
 const _allDepts = ref([])
-
-// When KB changes, filter dept dropdown to only linked departments
-watch(uploadKb, (kbId) => {
-  if (!kbId) { deptOptions.value = [..._allDepts.value]; uploadDept.value = null; return }
-  const kb = _kbList.value.find(k => k.id === kbId)
-  if (!kb || !kb.department_ids?.length) { deptOptions.value = [..._allDepts.value]; return }
-  const allowed = new Set(kb.department_ids)
-  deptOptions.value = _allDepts.value.filter(d => allowed.has(d.value))
-  // Clear selection if current dept not in allowed set
-  if (uploadDept.value && !allowed.has(uploadDept.value)) uploadDept.value = null
-})
-
+// 文档所属知识库名映射(表格列展示用)
 const kbMap = ref({})
 
 const building = ref(false)
+
+async function handleDelete(params) {
+  try {
+    await ragApi.deleteDocument({ id: params.id })
+    message.success('删除成功')
+    $table.value?.handleSearch()
+  } catch (e) {
+    message.error('删除失败: ' + (e.response?.data?.detail || e.message))
+  }
+}
+
 async function buildIndex() {
   building.value = true
   try {
@@ -110,18 +83,38 @@ async function doUpload() {
     message.success('上传成功: ' + file.name)
     uploadVisible.value = false
     uploadFileList.value = []
+    uploadKb.value = null
+    uploadDept.value = null
     $table.value?.handleSearch()
   } catch (e) {
     message.error('上传失败: ' + (e.response?.data?.detail || e.message))
   } finally { uploading.value = false }
 }
 
-function formatSize(bytes) {
-  if (!bytes) return '—'
-  if (bytes < 1024) return bytes + ' B'
-  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB'
-  return (bytes / (1024 * 1024)).toFixed(1) + ' MB'
-}
+// 选中知识库后,部门下拉只显示该 KB 关联的部门(RBAC 联动)
+watch(uploadKb, (kbId) => {
+  if (!kbId) { deptOptions.value = [..._allDepts.value]; uploadDept.value = null; return }
+  const kb = _kbList.value.find(k => k.id === kbId)
+  if (!kb || !kb.department_ids?.length) { deptOptions.value = [..._allDepts.value]; return }
+  const allowed = new Set(kb.department_ids)
+  deptOptions.value = _allDepts.value.filter(d => allowed.has(d.value))
+  // 当前选中的部门不在允许集合内时清空
+  if (uploadDept.value && !allowed.has(uploadDept.value)) uploadDept.value = null
+})
+
+onMounted(() => {
+  $table.value?.handleSearch()
+  ragApi.getKnowledgeBases({ page_size: 200 }).then((res) => {
+    const items = res.data?.items || []
+    _kbList.value = items
+    kbOptions.value = items.map((kb) => ({ label: kb.name, value: kb.id }))
+    items.forEach(kb => { kbMap.value[kb.id] = kb.name })
+  })
+  api.getDepts().then((res) => {
+    _allDepts.value = (res.data || []).filter(d => !d.is_deleted).map((d) => ({ label: d.name, value: d.id }))
+    deptOptions.value = [..._allDepts.value]
+  })
+})
 
 const columns = [
   { title: '文件名', key: 'filename', width: 180, align: 'center', ellipsis: { tooltip: true } },
@@ -132,11 +125,9 @@ const columns = [
   { title: '类型', key: 'media_type', width: 80, align: 'center' },
   { title: '大小', key: 'byte_size', width: 80, align: 'center', render: (row) => formatSize(row.byte_size) },
   {
-    title: '操作', key: 'actions', width: 150, align: 'center',
+    title: '操作', key: 'actions', width: 100, align: 'center',
     render(row) {
-      if (row.status !== 'pending_upload') return null
       return [
-        h(NButton, { size: 'small', quaternary: true, onClick: () => handleEdit(row) }, () => '编辑'),
         h(NPopconfirm, { onPositiveClick: () => handleDelete({ id: row.id }) }, {
           trigger: () => h(NButton, { size: 'small', quaternary: true, type: 'error' }, () => '删除'),
           default: () => '确认删除？',

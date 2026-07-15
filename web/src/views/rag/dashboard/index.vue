@@ -6,6 +6,7 @@ import CommonPage from '@/components/page/CommonPage.vue'
 import TheIcon from '@/components/icon/TheIcon.vue'
 
 import ragApi from '@/api/rag'
+import { formatMs } from '@/utils/format'
 
 defineOptions({ name: '统计仪表板' })
 
@@ -20,7 +21,6 @@ async function refresh() {
 }
 
 function pct(v) { return v != null ? (v * 100).toFixed(1) + '%' : '-' }
-function formatMs(ms) { return ms >= 1000 ? (ms / 1000).toFixed(1) + 's' : ms + 'ms' }
 
 onMounted(refresh)
 </script>

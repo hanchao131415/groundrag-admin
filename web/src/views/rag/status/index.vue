@@ -108,10 +108,9 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
                 </div>
               </template>
             </NAlert>
-            <NAlert v-if="status.errors.some(e => e.includes('Python 3.13'))" type="info" style="margin-top:8px" title="解决方法">
-              当前 Python 版本不兼容。请在项目目录执行：
-              <br/><code>uv python install 3.13</code>
-              <br/><code>uv sync</code>
+            <NAlert v-if="status.errors.some(e => e.includes('依赖版本不匹配'))" type="info" style="margin-top:8px" title="解决方法">
+              RAG 依赖可能未正确安装。请在项目目录执行：
+              <br/><code>uv sync --extra rag</code>
               <br/>然后重启应用。
             </NAlert>
           </template>

@@ -6,6 +6,7 @@ import CommonPage from '@/components/page/CommonPage.vue'
 import TheIcon from '@/components/icon/TheIcon.vue'
 
 import ragApi from '@/api/rag'
+import { formatMs, formatCost } from '@/utils/format'
 
 defineOptions({ name: '查询追踪' })
 
@@ -39,12 +40,9 @@ async function showDetail(row) {
     detailTrace.value = res.data
     detailVisible.value = true
   } catch (e) {
-    // ignore
+    window.$message?.error('加载详情失败: ' + (e.response?.data?.detail || e.message))
   }
 }
-
-function formatMs(ms) { return ms >= 1000 ? (ms / 1000).toFixed(1) + 's' : ms.toFixed(0) + 'ms' }
-function formatCost(c) { return c ? '$' + c.toFixed(6) : '-' }
 
 const columns = [
   { title: '时间', key: 'ts', width: 140, render: (r) => r.ts?.replace('T', ' ') || '-' },

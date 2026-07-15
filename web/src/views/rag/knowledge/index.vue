@@ -1,6 +1,6 @@
 <script setup>
 import { h, onMounted, ref } from 'vue'
-import { NButton, NForm, NFormItem, NInput, NPopconfirm, NSelect, NSwitch, NTag } from 'naive-ui'
+import { NButton, NForm, NFormItem, NInput, NPopconfirm, NSelect, NSpace, NSwitch, NTag } from 'naive-ui'
 
 import CommonPage from '@/components/page/CommonPage.vue'
 import QueryBarItem from '@/components/query-bar/QueryBarItem.vue'
@@ -66,9 +66,15 @@ const columns = [
   {
     title: '关联部门',
     key: 'department_ids',
-    width: 200,
+    width: 240,
     align: 'center',
-    render: (row) => (row.department_ids || []).map(id => deptMap.value[id] || id).join(', ') || '—',
+    render: (row) => {
+      const ids = row.department_ids || []
+      if (!ids.length) return '—'
+      return h(NSpace, { size: 4, wrap: true }, () =>
+        ids.map(id => h(NTag, { size: 'small', type: 'info', bordered: false }, () => deptMap.value[id] || `#${id}`))
+      )
+    },
   },
   {
     title: '操作',

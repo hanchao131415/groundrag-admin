@@ -6,6 +6,7 @@ import CommonPage from '@/components/page/CommonPage.vue'
 import TheIcon from '@/components/icon/TheIcon.vue'
 
 import ragApi from '@/api/rag'
+import { formatPercent } from '@/utils/format'
 
 defineOptions({ name: '知识搜索' })
 
@@ -35,8 +36,7 @@ async function doSearch() {
 }
 
 function highlightScore(score) {
-  if (score == null) return ''
-  return (score * 100).toFixed(1) + '%'
+  return formatPercent(score)
 }
 </script>
 
