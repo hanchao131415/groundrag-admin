@@ -31,6 +31,7 @@ db.sqlite3-wal
 .coverage
 htmlcov/
 .zcode/
+.worktrees/
 
 # ---- AI / 开发过程文档(本地保留用于指导 AI,不推送到 GitHub)----
 # 这些是内部工作指令和设计过程,不是给面试官看的展示内容
