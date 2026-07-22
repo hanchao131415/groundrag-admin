@@ -25,6 +25,28 @@
       "label_project": "项目",
       "label_more": "更多"
     },
+    "rag": {
+      "freshness": {
+        "current_title": "索引已是最新",
+        "current_detail": "最近构建时间：{indexedAt}",
+        "stale_title": "有文档变更，索引待更新",
+        "stale_detail": "有 {count} 项变更尚未进入索引，最近变更：{changedAt}",
+        "building_title": "正在构建索引",
+        "building_detail": "当前阶段：{stage}",
+        "failed_title": "索引构建失败",
+        "failed_detail": "旧索引仍可使用。失败原因：{error}",
+        "missing_title": "尚未构建索引",
+        "missing_detail": "请由管理员完成首次索引构建后再使用知识搜索和问答。",
+        "build_action": "构建索引",
+        "unknown_time": "暂无",
+        "unknown_error": "未知错误",
+        "stage_loading": "读取文档",
+        "stage_chunking": "解析与切分",
+        "stage_embedding": "生成向量",
+        "stage_dept_index": "构建部门索引",
+        "stage_publishing": "发布新索引"
+      }
+    },
     "profile": {
       "label_profile": "个人中心",
       "label_modify_information": "修改信息",

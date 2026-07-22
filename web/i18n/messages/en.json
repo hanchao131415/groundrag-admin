@@ -25,6 +25,28 @@
       "label_project": "Project",
       "label_more": "More"
     },
+    "rag": {
+      "freshness": {
+        "current_title": "Index is up to date",
+        "current_detail": "Last built: {indexedAt}",
+        "stale_title": "Document changes are waiting to be indexed",
+        "stale_detail": "{count} changes are not in the index. Latest change: {changedAt}",
+        "building_title": "Building index",
+        "building_detail": "Current stage: {stage}",
+        "failed_title": "Index build failed",
+        "failed_detail": "The previous index remains available. Error: {error}",
+        "missing_title": "Index has not been built",
+        "missing_detail": "An administrator must build the initial index before knowledge search and chat can be used.",
+        "build_action": "Build index",
+        "unknown_time": "Not available",
+        "unknown_error": "Unknown error",
+        "stage_loading": "Loading documents",
+        "stage_chunking": "Parsing and chunking",
+        "stage_embedding": "Generating embeddings",
+        "stage_dept_index": "Building department indexes",
+        "stage_publishing": "Publishing the new index"
+      }
+    },
     "profile": {
       "label_profile": "Profile",
       "label_modify_information": "Modify your information",
