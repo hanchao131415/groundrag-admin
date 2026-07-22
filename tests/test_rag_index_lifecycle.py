@@ -8,7 +8,7 @@ import pytest
 
 from app.rag.services.index_manifest import IndexManifest, IndexValidationError
 from app.rag.services.snapshot import RAGSnapshot, resolve_current_version
-from app.rag.services.rag_runtime import RAGRuntime
+from app.rag.services.rag_runtime import RAGRuntime, _vector_dimension
 from app.rag.services.execution import RAGExecution
 
 
@@ -149,6 +149,12 @@ def test_manifest_is_frozen():
     m = _make_manifest()
     with pytest.raises(Exception):
         m.build_id = "new-id"  # type: ignore[misc]
+
+
+def test_vector_dimension_comes_from_built_faiss_index():
+    vectorstore = SimpleNamespace(index=SimpleNamespace(d=384))
+    assert _vector_dimension(vectorstore) == 384
+    assert _vector_dimension(None) == 0
 
 
 def test_manifest_create_computes_hashes(tmp_path: Path):

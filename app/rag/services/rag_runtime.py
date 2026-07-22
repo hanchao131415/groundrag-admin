@@ -810,8 +810,7 @@ class RAGRuntime:
                     corpus_hash=corpus_hash,
                     config_hash=config_hash,
                     embedding_model=self._config.embedding_model,
-                    vector_dimension=self._index.embeddings.client.get_sentence_embedding_dimension()
-                        if hasattr(self._index, "embeddings") and self._index.embeddings else 0,
+                    vector_dimension=_vector_dimension(new_vectorstore),
                     document_count=stats.get("total_documents", 0),
                     chunk_count=len(chunks),
                     departments=dict(stats.get("departments", {})),
@@ -961,6 +960,12 @@ def _department_signature(department_ids: Optional[Sequence[int]]) -> str:
     if not department_ids:
         return "all"
     return ",".join(str(d) for d in sorted(department_ids))
+
+
+def _vector_dimension(vectorstore: Any) -> int:
+    """从已构建的 FAISS 索引读取维度，避免依赖封装库的私有模型属性。"""
+    index = getattr(vectorstore, "index", None)
+    return int(getattr(index, "d", 0) or 0)
 
 
 def _compute_corpus_hash(chunks: list) -> str:
