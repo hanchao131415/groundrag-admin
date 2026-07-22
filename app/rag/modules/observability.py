@@ -58,7 +58,7 @@ def get_langfuse_handler():
         from langfuse.langchain import CallbackHandler
         # 实例化 handler：此时它会从上面回写的环境变量里读 key
         handler = CallbackHandler()
-        logger.info(f"✅ Langfuse 可观测已启用 @ {host}")
+        logger.info(f"[OK] Langfuse 可观测已启用 @ {host}")
         return handler  # 返回可用的 handler，调用方把它塞进 LangChain 的 callbacks
     except Exception as e:
         # 兜底降级：任何异常（网络不通、版本不符、key 失效……）都不影响主流程

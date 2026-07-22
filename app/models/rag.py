@@ -15,36 +15,7 @@ class UserDepartment(BaseModel):
         unique_together = (("user", "dept"),)
 
 
-class KnowledgeBase(BaseModel, TimestampMixin):
-    name = fields.CharField(max_length=128)
-    description = fields.TextField(null=True)
-    is_enabled = fields.BooleanField(default=True)
-    active_index_version = fields.CharField(max_length=128, null=True)
-    last_indexed_at = fields.DatetimeField(null=True)
-    is_deleted = fields.BooleanField(default=False)
-    deleted_at = fields.DatetimeField(null=True)
-    deleted_by = fields.ForeignKeyField(
-        "models.User", related_name="deleted_knowledge_bases", null=True, on_delete=fields.SET_NULL
-    )
-
-    class Meta:
-        table = "knowledge_base"
-
-
-class KnowledgeBaseDepartment(BaseModel):
-    knowledge_base = fields.ForeignKeyField(
-        "models.KnowledgeBase", related_name="department_links", on_delete=fields.CASCADE
-    )
-    dept = fields.ForeignKeyField("models.Dept", related_name="knowledge_base_links", on_delete=fields.RESTRICT)
-    created_at = fields.DatetimeField(auto_now_add=True)
-
-    class Meta:
-        table = "knowledge_base_department"
-        unique_together = (("knowledge_base", "dept"),)
-
-
 class KnowledgeDocument(BaseModel, TimestampMixin):
-    knowledge_base = fields.ForeignKeyField("models.KnowledgeBase", related_name="documents", on_delete=fields.RESTRICT)
     dept = fields.ForeignKeyField("models.Dept", related_name="knowledge_documents", on_delete=fields.RESTRICT)
     original_filename = fields.CharField(max_length=255)
     storage_key = fields.CharField(max_length=512, unique=True)
@@ -64,7 +35,6 @@ class KnowledgeDocument(BaseModel, TimestampMixin):
 
 
 class IndexJob(BaseModel):
-    knowledge_base = fields.ForeignKeyField("models.KnowledgeBase", related_name="index_jobs", on_delete=fields.RESTRICT)
     requested_by = fields.ForeignKeyField("models.User", related_name="requested_index_jobs", on_delete=fields.RESTRICT)
     state = fields.CharEnumField(IndexJobState, default=IndexJobState.QUEUED)
     target_index_version = fields.CharField(max_length=128)
@@ -82,9 +52,6 @@ class IndexJob(BaseModel):
 
 class RAGQueryLog(BaseModel):
     user = fields.ForeignKeyField("models.User", related_name="rag_query_logs", on_delete=fields.RESTRICT)
-    knowledge_base = fields.ForeignKeyField(
-        "models.KnowledgeBase", related_name="query_logs", null=True, on_delete=fields.SET_NULL
-    )
     trace_id = fields.CharField(max_length=64, unique=True)
     question_hash = fields.CharField(max_length=64)
     question_summary = fields.CharField(max_length=256)

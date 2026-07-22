@@ -319,6 +319,17 @@ class RetrievalCandidate:
     rerank_score: float | None = None
 
 
+def _candidate_source_summary(candidates: list[RetrievalCandidate]) -> str:
+    """返回有界来源摘要,不把正文或完整元数据写入日志。"""
+    parts = []
+    for candidate in candidates[:5]:
+        metadata = candidate.document.metadata
+        source = " ".join(str(metadata.get("source", "")).split())[:80]
+        department = " ".join(str(metadata.get("department", "")).split())[:40]
+        parts.append(f"{source}@{department}")
+    return ",".join(parts) or "-"
+
+
 def finalize_candidates(
     query: str,
     vector_candidates: list[RetrievalCandidate],
@@ -508,7 +519,7 @@ class RetrievalOptimizationModule:
                 with open(self._bm25_path, "rb") as f:
                     # pickle 反序列化恢复整个 BM25Retriever 对象（含倒排索引）
                     self.bm25_retriever = pickle.load(f)
-                logger.info(f"📂 BM25 索引从磁盘加载: {self._bm25_path} "
+                logger.info(f"[CACHE] BM25 索引从磁盘加载: {self._bm25_path} "
                             f"({len(self.chunks)} chunks)")
                 return  # 加载成功，跳过重建
             except Exception as e:
@@ -529,7 +540,7 @@ class RetrievalOptimizationModule:
             self._bm25_path.parent.mkdir(parents=True, exist_ok=True)
             with open(self._bm25_path, "wb") as f:
                 pickle.dump(self.bm25_retriever, f)
-            logger.info(f"💾 BM25 索引已持久化: {self._bm25_path}")
+            logger.info(f"[CACHE] BM25 索引已持久化: {self._bm25_path}")
         except Exception as e:
             # 持久化失败不影响当次运行（内存里 retriever 已经建好），只影响下次启动
             logger.warning(f"BM25 索引持久化失败（不影响运行）: {e}")
@@ -671,11 +682,19 @@ class RetrievalOptimizationModule:
         ]
         vector_candidates = [c for c in vector_candidates
                              if (c.vector_score or 0.0) >= score_threshold]
+        logger.info(
+            "rag_retrieval_vector scope=* recalled=%d filtered=%d threshold=%.3f",
+            len(raw),
+            len(vector_candidates),
+            score_threshold,
+        )
 
         bm25_docs = self.bm25_retriever.invoke(query)
         bm25_candidates = [RetrievalCandidate(document=d) for d in bm25_docs]
+        logger.info("rag_retrieval_bm25 scope=* recalled=%d", len(bm25_candidates))
 
         if not vector_candidates:
+            logger.info("rag_retrieval_final scope=* results=0 sources=-")
             return []
 
         # Phase 2: RRF fusion
@@ -683,16 +702,44 @@ class RetrievalOptimizationModule:
 
         # Phase 2.5: MMR dedup
         diverse = _mmr_deduplicate_candidates(fused, query, top_k * 3)
+        logger.info(
+            "rag_retrieval_fusion scope=* rrf=%d mmr=%d",
+            len(fused),
+            len(diverse),
+        )
 
         # Phase 3: rerank
         if self.reranker:
             try:
                 ranked = _rerank_candidates(query, diverse, self.reranker)
             except Exception:
+                logger.warning(
+                    "rag_retrieval_rerank_degraded scope=* candidates=%d",
+                    len(diverse),
+                    exc_info=True,
+                )
                 ranked = diverse
-            return _apply_threshold_candidates(ranked, rerank_threshold)[:top_k]
+            final = _apply_threshold_candidates(ranked, rerank_threshold)[:top_k]
+            logger.info(
+                "rag_retrieval_rerank scope=* enabled=true input=%d threshold=%.3f output=%d",
+                len(diverse),
+                rerank_threshold,
+                len(final),
+            )
+        else:
+            final = diverse[:top_k]
+            logger.info(
+                "rag_retrieval_rerank scope=* enabled=false input=%d output=%d",
+                len(diverse),
+                len(final),
+            )
 
-        return diverse[:top_k]
+        logger.info(
+            "rag_retrieval_final scope=* results=%d sources=%s",
+            len(final),
+            _candidate_source_summary(final),
+        )
+        return final
 
     def metadata_filtered_search(self, query: str, filters: Dict[str, Any], top_k: int = 5) -> List[Document]:
         """
@@ -829,6 +876,7 @@ class RetrievalOptimizationModule:
     ) -> list[RetrievalCandidate]:
         """Candidate-based RBAC subindex search — no metadata mutation."""
         allowed = set(allowed_depts)
+        scope = ",".join(sorted(allowed))
 
         # Vector side: union department subindexes, global cosine sort
         collected: list[RetrievalCandidate] = []
@@ -843,8 +891,16 @@ class RetrievalOptimizationModule:
         vector_candidates = collected[:self.vector_search_k]
         vector_candidates = [c for c in vector_candidates
                              if (c.vector_score or 0.0) >= self.vector_score_threshold]
+        logger.info(
+            "rag_retrieval_vector scope=%s recalled=%d filtered=%d threshold=%.3f",
+            scope,
+            len(collected),
+            len(vector_candidates),
+            self.vector_score_threshold,
+        )
 
         if not vector_candidates:
+            logger.info("rag_retrieval_final scope=%s results=0 sources=-", scope)
             return []
 
         # BM25 side: rebuild on allowed subset
@@ -856,11 +912,31 @@ class RetrievalOptimizationModule:
         else:
             bm25_docs = []
         bm25_candidates = [RetrievalCandidate(document=d) for d in bm25_docs]
+        logger.info("rag_retrieval_bm25 scope=%s recalled=%d", scope, len(bm25_candidates))
 
         # Tail: RRF → MMR → top-k
         fused = _rrf_fuse_candidates(vector_candidates, bm25_candidates, k=self.rrf_k)
         diverse = _mmr_deduplicate_candidates(fused, query, top_k * 2)
-        return diverse[:top_k]
+        logger.info(
+            "rag_retrieval_fusion scope=%s rrf=%d mmr=%d",
+            scope,
+            len(fused),
+            len(diverse),
+        )
+        final = diverse[:top_k]
+        logger.info(
+            "rag_retrieval_rerank scope=%s enabled=false input=%d output=%d",
+            scope,
+            len(diverse),
+            len(final),
+        )
+        logger.info(
+            "rag_retrieval_final scope=%s results=%d sources=%s",
+            scope,
+            len(final),
+            _candidate_source_summary(final),
+        )
+        return final
 
     def permission_aware_search_candidates(
         self, query: str, user_departments: list[str], top_k: int = 3,

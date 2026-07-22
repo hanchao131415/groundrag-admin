@@ -27,7 +27,6 @@ def normalize_filename(value: str) -> str:
 class DocumentCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    knowledge_base_id: int = Field(gt=0)
     dept_id: int = Field(gt=0)
     filename: str = Field(min_length=1, max_length=255)
     media_type: str = Field(min_length=1, max_length=128)
@@ -58,7 +57,6 @@ class DocumentCreate(BaseModel):
 class DocumentUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    knowledge_base_id: int | None = Field(default=None, gt=0)
     dept_id: int | None = Field(default=None, gt=0)
     filename: str | None = Field(default=None, min_length=1, max_length=255)
     media_type: str | None = Field(default=None, min_length=1, max_length=128)
@@ -76,7 +74,6 @@ class DocumentUpdate(BaseModel):
 
 class DocumentRead(BaseModel):
     id: int
-    knowledge_base_id: int
     dept_id: int
     filename: str
     storage_key: str

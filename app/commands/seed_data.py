@@ -1,7 +1,7 @@
 """
 Seed the database with demo data for local development and testing.
 
-Creates: departments, users, knowledge bases, and document metadata.
+Creates: departments, users, and document metadata.
 Run: python -m app.commands.seed_data
 """
 
@@ -10,7 +10,7 @@ import asyncio
 from tortoise import Tortoise
 from tortoise.transactions import in_transaction
 
-from app.models import Dept, KnowledgeBase, KnowledgeBaseDepartment, KnowledgeDocument, User, UserDepartment
+from app.models import Dept, KnowledgeDocument, User, UserDepartment
 from app.models.enums import DocumentStatus
 from app.settings import TORTOISE_ORM
 from app.utils.password import get_password_hash
@@ -21,8 +21,11 @@ async def seed() -> None:
     await Tortoise.generate_schemas()
 
     if await User.exists():
-        print("Database already has data -- skipping seed.")
+        print("Database already has base data -- reconciling RAG permissions.")
         await Tortoise.close_connections()
+        from app.commands.seed_rag_menus import seed as seed_menus
+
+        await seed_menus()
         return
 
     async with in_transaction() as conn:
@@ -65,41 +68,22 @@ async def seed() -> None:
                 [u.id, "普通用户"]
             )
 
-        # Knowledge Bases
-        kb_it = await KnowledgeBase.create(name="IT基础知识库", description="IDC、服务器、网络、GPU等IT基础设施知识", is_enabled=True, using_db=conn)
-        kb_finance = await KnowledgeBase.create(name="财务制度库", description="报销、预算、采购等财务管理制度", is_enabled=True, using_db=conn)
-        kb_hr = await KnowledgeBase.create(name="人事制度库", description="考勤、年假、招聘等人事政策", is_enabled=True, using_db=conn)
-        kb_eng = await KnowledgeBase.create(name="工程知识库", description="技术文档、设计方案、研发规范", is_enabled=True, using_db=conn)
-        kb_public = await KnowledgeBase.create(name="公共知识库", description="公司公告、全员通知", is_enabled=True, using_db=conn)
-
-        # KB-Department links
-        await KnowledgeBaseDepartment.create(knowledge_base=kb_it, dept=it, using_db=conn)
-        await KnowledgeBaseDepartment.create(knowledge_base=kb_it, dept=eng, using_db=conn)
-        await KnowledgeBaseDepartment.create(knowledge_base=kb_finance, dept=finance, using_db=conn)
-        await KnowledgeBaseDepartment.create(knowledge_base=kb_hr, dept=hr, using_db=conn)
-        await KnowledgeBaseDepartment.create(knowledge_base=kb_eng, dept=eng, using_db=conn)
-        await KnowledgeBaseDepartment.create(knowledge_base=kb_eng, dept=it, using_db=conn)
-        await KnowledgeBaseDepartment.create(knowledge_base=kb_public, dept=it, using_db=conn)
-        await KnowledgeBaseDepartment.create(knowledge_base=kb_public, dept=finance, using_db=conn)
-        await KnowledgeBaseDepartment.create(knowledge_base=kb_public, dept=hr, using_db=conn)
-        await KnowledgeBaseDepartment.create(knowledge_base=kb_public, dept=eng, using_db=conn)
-
-        # Documents
+        # Documents (直接关联部门,不再有知识库概念)
         docs_data = [
-            (kb_it, it, "IDC数据中心基础知识.pdf", "application/pdf", 245000, "a" * 64),
-            (kb_it, it, "GPU选型对比手册.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", 89000, "b" * 64),
-            (kb_it, eng, "服务器运维规范.md", "text/markdown", 12000, "c" * 64),
-            (kb_finance, finance, "2025年报销管理制度.pdf", "application/pdf", 156000, "d" * 64),
-            (kb_finance, finance, "采购审批流程.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", 34000, "e" * 64),
-            (kb_hr, hr, "考勤与年假制度.pdf", "application/pdf", 112000, "f" * 64),
-            (kb_hr, hr, "员工手册.pdf", "application/pdf", 320000, "g" * 64),
-            (kb_eng, eng, "API设计规范.md", "text/markdown", 8000, "h" * 64),
-            (kb_eng, it, "系统架构设计文档.pdf", "application/pdf", 198000, "i" * 64),
-            (kb_public, public, "公司组织架构公告.pdf", "application/pdf", 45000, "j" * 64),
+            (it, "IDC数据中心基础知识.pdf", "application/pdf", 245000, "a" * 64),
+            (it, "GPU选型对比手册.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", 89000, "b" * 64),
+            (eng, "服务器运维规范.md", "text/markdown", 12000, "c" * 64),
+            (finance, "2025年报销管理制度.pdf", "application/pdf", 156000, "d" * 64),
+            (finance, "采购审批流程.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", 34000, "e" * 64),
+            (hr, "考勤与年假制度.pdf", "application/pdf", 112000, "f" * 64),
+            (hr, "员工手册.pdf", "application/pdf", 320000, "g" * 64),
+            (eng, "API设计规范.md", "text/markdown", 8000, "h" * 64),
+            (it, "系统架构设计文档.pdf", "application/pdf", 198000, "i" * 64),
+            (public, "公司组织架构公告.pdf", "application/pdf", 45000, "j" * 64),
         ]
-        for kb, dept, filename, mime, size, sha in docs_data:
+        for dept, filename, mime, size, sha in docs_data:
             await KnowledgeDocument.create(
-                knowledge_base=kb, dept=dept, original_filename=filename,
+                dept=dept, original_filename=filename,
                 storage_key=f"seed/{filename}", media_type=mime,
                 byte_size=size, sha256=sha, status=DocumentStatus.READY, using_db=conn,
             )
@@ -107,7 +91,7 @@ async def seed() -> None:
     print("Seed complete!")
     print("  5 departments: IT部, 财务部, 人事部, 工程部, 公共")
     print("  4 users: admin(admin123), zhangsan(user123), lisi(user123), wangwu(user123)")
-    print("  5 knowledge bases, 10 document records")
+    print("  10 document records (linked directly to departments)")
     print("  Login: admin / admin123  (superuser)")
     print("  Login: zhangsan / user123 (finance dept)")
 

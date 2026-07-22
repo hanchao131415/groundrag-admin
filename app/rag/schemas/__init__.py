@@ -1,13 +1,1 @@
-from .knowledge import (
-    KnowledgeBaseCreate,
-    KnowledgeBasePage,
-    KnowledgeBaseRead,
-    KnowledgeBaseUpdate,
-)
-
-__all__ = [
-    "KnowledgeBaseCreate",
-    "KnowledgeBasePage",
-    "KnowledgeBaseRead",
-    "KnowledgeBaseUpdate",
-]
+# RAG schemas 包,具体 schema 在各子模块(documents/search)定义。

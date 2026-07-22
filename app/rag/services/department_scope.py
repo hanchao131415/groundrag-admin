@@ -1,12 +1,11 @@
 from dataclasses import dataclass
 
 from fastapi import HTTPException
-from tortoise.expressions import Q, RawSQL
+from tortoise.expressions import Q
 from tortoise.functions import Count
 from tortoise.queryset import QuerySet
 
 from app.models import (
-    KnowledgeBase,
     KnowledgeDocument,
     RAGQueryLog,
     User,
@@ -42,25 +41,14 @@ class DepartmentScopeService:
         return department_id
 
     @staticmethod
-    def filter_knowledge_bases(
-        queryset: QuerySet[KnowledgeBase], scope: DepartmentScope
-    ) -> QuerySet[KnowledgeBase]:
-        queryset = queryset.filter(is_deleted=False)
-        if scope.unrestricted:
-            return queryset
-        return queryset.filter(department_links__dept_id__in=scope.department_ids).distinct()
-
-    @staticmethod
     def filter_documents(
         queryset: QuerySet[KnowledgeDocument], scope: DepartmentScope
     ) -> QuerySet[KnowledgeDocument]:
+        # 文档直接挂部门:可见性 = 文档未删 + 部门未删 + 在用户 scope 内
         queryset = queryset.filter(
             is_deleted=False,
             dept__is_deleted=False,
-            knowledge_base__is_deleted=False,
-            knowledge_base__is_enabled=True,
-            knowledge_base__department_links__dept_id=RawSQL('"knowledge_document"."dept_id"'),
-        ).distinct()
+        )
         if scope.unrestricted:
             return queryset
         return queryset.filter(dept_id__in=scope.department_ids)

@@ -121,7 +121,7 @@ class GenerationIntegrationModule:
         # 不同工厂返回的对象模型名属性名不一，用 getattr 兜底取 model_name
         _model = getattr(self.llm, "model_name", "") or self.model_name
         _name = type(self.llm).__name__
-        logger.info(f"🤖 当前模型: {_model} | 供应商: {self.provider} | "
+        logger.info(f"[LLM] 当前模型: {_model} | 供应商: {self.provider} | "
                     f"类型: {_name} | temp={self.temperature} max_tok={self.max_tokens} "
                     f"base={self.base_url}")
         # Langfuse 可观测回调，默认 None；由 observability.py 在启动后注入，不影响生成逻辑

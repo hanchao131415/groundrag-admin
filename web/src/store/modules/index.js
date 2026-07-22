@@ -1,4 +1,5 @@
 export * from './app'
 export * from './permission'
+export * from './rag'
 export * from './tags'
 export * from './user'

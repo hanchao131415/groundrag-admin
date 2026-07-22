@@ -181,7 +181,7 @@ class DataPreparationModule:
         loaded_files = sorted(set(d.metadata.get("source", "?") for d in documents))
         logger.info(f"成功加载 {len(documents)} 个文档片段（{len(loaded_files)} 个文件）:")
         for f in loaded_files:
-            logger.info(f"  📄 {f}")
+            logger.info(f"  [FILE] {f}")
         return documents
 
     def _load_pdf(self, file_path: Path) -> List[Document]:
@@ -445,7 +445,7 @@ class DataPreparationModule:
                 except Exception as sheet_error:
                     # 【加固6】单 Sheet 异常隔离的核心：异常捕获范围精确到单个 Sheet
                     # 效果：第 5 个 Sheet 崩了，第 6-14 个 Sheet 照常处理
-                    logger.warning(f"    ❌ Sheet '{sheet_name}' 解析失败: {sheet_error}")
+                    logger.warning(f"    [ERROR] Sheet '{sheet_name}' 解析失败: {sheet_error}")
                     continue
 
             excel_file.close()    # 显式关闭（虽然 with 更好，但 ExcelFile 这里手动管理）
@@ -453,10 +453,10 @@ class DataPreparationModule:
             # 汇总日志：成功处理了多少 Sheet、产出了多少条目
             if docs:
                 unique_sheets = len(set(d.metadata["sheet"] for d in docs))
-                logger.info(f"  ✅ {file_path.name}: {processed_sheets}/{len(sheet_names)} Sheet"
+                logger.info(f"  [OK] {file_path.name}: {processed_sheets}/{len(sheet_names)} Sheet"
                             f" → {len(docs)} 个条目 ({unique_sheets} 个有效 Sheet)")
             else:
-                logger.warning(f"  ⚠️ {file_path.name}: 无有效数据")
+                logger.warning(f"  [WARN] {file_path.name}: 无有效数据")
 
         except Exception as e:
             # 外层兜底：整个 Excel 文件级别失败（比如文件损坏不是合法 xlsx）

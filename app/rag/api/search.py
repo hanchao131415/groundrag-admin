@@ -1,6 +1,8 @@
 """RAG search and chat endpoints."""
 
 import json
+import logging
+import time
 
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
@@ -12,6 +14,7 @@ from app.rag.services.search import SearchService
 from app.schemas.base import Success
 
 router = APIRouter(dependencies=[DependPermission], tags=["rag-search"])
+logger = logging.getLogger(__name__)
 
 
 @router.post("/rag/search", summary="Department-scoped knowledge search")
@@ -44,11 +47,39 @@ async def rag_chat_stream(data: ChatRequest, current_user: User = DependAuth) ->
       - event: error    → 异常信息
     """
     async def event_source():
+        started_at = time.perf_counter()
+        event_count = 0
+        question_summary = " ".join(data.question.split())[:100]
+        logger.info(
+            "rag_chat_stream_started user_id=%s username=%s top_k=%s question=%s",
+            current_user.id,
+            current_user.username,
+            data.top_k,
+            question_summary,
+        )
         try:
             async for event in SearchService.chat_stream(current_user, data.question, data.top_k):
+                event_count += 1
                 yield _sse(event["type"], event)
         except Exception as exc:  # noqa: BLE001 - SSE 流不能让异常裸抛,转成 error 事件
+            logger.exception(
+                "rag_chat_stream_failed user_id=%s username=%s events=%s elapsed_ms=%s question=%s",
+                current_user.id,
+                current_user.username,
+                event_count,
+                round((time.perf_counter() - started_at) * 1000, 1),
+                question_summary,
+            )
             yield _sse("error", {"type": "error", "detail": str(exc)[:500]})
+        else:
+            logger.info(
+                "rag_chat_stream_completed user_id=%s username=%s events=%s elapsed_ms=%s question=%s",
+                current_user.id,
+                current_user.username,
+                event_count,
+                round((time.perf_counter() - started_at) * 1000, 1),
+                question_summary,
+            )
 
     return StreamingResponse(
         event_source(),

@@ -155,7 +155,7 @@ class FallbackLLM:
                 # 成功：记住这个 LLM，下次优先用
                 # 只有"换了一个新 LLM 才成功"时才打 info，避免每次成功都刷屏
                 if idx != self._last_success_idx:
-                    logger.info(f"✅ 切换到 LLM[{idx}] {model_name}（之前降级过，现已恢复）")
+                    logger.info(f"[OK] 切换到 LLM[{idx}] {model_name}（之前降级过，现已恢复）")
                     self._last_success_idx = idx  # 更新"成功记忆"，下次 _ordered_llms 把它排第一
                 return resp                       # 立即返回，不再尝试后面的（成功即止）
             except Exception as e:
@@ -164,7 +164,7 @@ class FallbackLLM:
                 # 触发熔断：这个 LLM 冷却 N 秒
                 # 设置成"当前时间 + 冷却时长"，即它的"下次可用时间戳"被推到未来
                 self._cooldown[id(llm)] = time.time() + self._cooldown_seconds
-                logger.warning(f"⚠️ LLM[{idx}] {model_name} 调用失败: {e}，冷却 {self._cooldown_seconds}s，尝试下一个")
+                logger.warning(f"[WARN] LLM[{idx}] {model_name} 调用失败: {e}，冷却 {self._cooldown_seconds}s，尝试下一个")
                 # 没有 break——继续 for 循环试下一个 LLM
 
         # 走到这里说明循环跑完了都没成功 → 所有 LLM 都不可用
@@ -206,7 +206,7 @@ class FallbackLLM:
                 # 成功完成整个流：记住这个 LLM
                 # 走到这里说明整个流正常结束（没抛异常），才确认"这个 provider 健康"
                 if idx != self._last_success_idx:
-                    logger.info(f"✅ 切换到 LLM[{idx}] {model_name}")
+                    logger.info(f"[OK] 切换到 LLM[{idx}] {model_name}")
                     self._last_success_idx = idx
                 return  # 流正常结束
                 # 注意：generator 里 return 等价于 StopIteration，表示"我结束了，别再要 chunk"
@@ -215,7 +215,7 @@ class FallbackLLM:
                 # 代价：已经 yield 出去的 chunk 不会被收回（见上面方法 docstring 的说明）
                 last_error = e
                 self._cooldown[id(llm)] = time.time() + self._cooldown_seconds
-                logger.warning(f"⚠️ LLM[{idx}] {model_name} 流式失败: {e}，冷却 {self._cooldown_seconds}s，尝试下一个")
+                logger.warning(f"[WARN] LLM[{idx}] {model_name} 流式失败: {e}，冷却 {self._cooldown_seconds}s，尝试下一个")
                 continue  # 注意是 continue 不是 break——继续外层 for 试下一个 provider
 
         # 所有 provider 的流都失败了

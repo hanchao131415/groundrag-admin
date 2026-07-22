@@ -23,8 +23,8 @@ describe('i18n 中英文消息一致性', () => {
     const cnPaths = leafPaths(cn)
     const enPaths = leafPaths(en)
 
-    const onlyInCn = cnPaths.filter(p => !enPaths.includes(p))
-    const onlyInEn = enPaths.filter(p => !cnPaths.includes(p))
+    const onlyInCn = cnPaths.filter((p) => !enPaths.includes(p))
+    const onlyInEn = enPaths.filter((p) => !cnPaths.includes(p))
 
     expect(onlyInCn, `仅中文有的键(英文缺失): ${onlyInCn.join(', ')}`).toEqual([])
     expect(onlyInEn, `仅英文有的键(中文缺失): ${onlyInEn.join(', ')}`).toEqual([])

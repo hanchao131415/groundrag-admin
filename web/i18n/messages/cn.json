@@ -10,8 +10,12 @@
   },
   "views": {
     "login": {
+      "product_name": "GroundRAG Admin",
+      "product_subtitle": "企业级、部门隔离的知识管理与智能问答平台",
       "text_login": "登录",
       "message_input_username_password": "请输入用户名和密码",
+      "placeholder_username": "请输入用户名",
+      "placeholder_password": "请输入密码",
       "message_verifying": "正在验证...",
       "message_login_success": "登录成功"
     },
@@ -31,7 +35,9 @@
         "available_stale": "服务可用，索引待更新",
         "index_missing": "尚未构建索引",
         "warming": "服务预热中",
-        "failed": "初始化或构建失败"
+        "failed": "初始化或构建失败",
+        "not_ready_title": "RAG 未就绪",
+        "loading_detail": "嵌入模型或索引正在后台加载中，请稍候。页面会自动刷新状态。"
       },
       "freshness": {
         "current_title": "索引已是最新",
@@ -52,6 +58,66 @@
         "stage_embedding": "生成向量",
         "stage_dept_index": "构建部门索引",
         "stage_publishing": "发布新索引"
+      },
+      "chat": {
+        "title": "智能问答",
+        "question_placeholder": "输入问题，基于知识库内容回答...",
+        "ask": "提问",
+        "answer": "回答",
+        "retrieving": "检索中...",
+        "generating": "生成中...",
+        "cache_hit": "缓存命中",
+        "step_understand": "理解问题",
+        "step_retrieve": "检索知识",
+        "step_generate": "生成回答",
+        "sources": "参考来源 · {count} 条",
+        "unknown_source": "未知来源",
+        "empty_description": "输入问题开始与知识库对话",
+        "generation_failed": "生成失败：{error}",
+        "empty_result": "未检索到相关内容",
+        "not_ready": "RAG 服务未就绪，请先构建知识库索引",
+        "request_failed": "问答失败：{error}"
+      },
+      "documents": {
+        "status_pending": "待上传",
+        "status_ready": "已保存",
+        "status_failed": "保存失败",
+        "storage_key": "磁盘存储键",
+        "status_help_title": "文档状态说明",
+        "status_help_detail": "文档状态表示原始文件是否已保存，不代表文件已经进入向量索引；是否需要重建索引请以上方索引状态为准。",
+        "storage_root": "文件根目录：data/docs/<部门>/；磁盘存储键是相对于该根目录的实际路径。"
+      },
+      "traces": {
+        "title": "查询追踪",
+        "total_queries": "总查询",
+        "succeeded": "成功",
+        "failed": "失败",
+        "avg_duration": "平均耗时",
+        "total_cost": "累计成本",
+        "refresh": "刷新",
+        "time": "时间",
+        "user": "用户",
+        "question": "问题",
+        "answer": "回答",
+        "status": "状态",
+        "duration": "耗时",
+        "steps": "步骤",
+        "cost": "成本",
+        "actions": "操作",
+        "detail": "详情",
+        "detail_title": "Trace 详情",
+        "summary": "运行摘要",
+        "source_count": "来源数",
+        "qa": "完整问答",
+        "error": "错误",
+        "timeline": "执行时间线",
+        "input": "输入",
+        "output": "输出",
+        "sources": "来源文档",
+        "no_steps": "暂无步骤数据",
+        "no_sources": "旧记录未保存来源摘要",
+        "load_failed": "加载追踪数据失败",
+        "detail_failed": "加载详情失败：{error}"
       }
     },
     "profile": {

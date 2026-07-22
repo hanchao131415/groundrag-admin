@@ -68,6 +68,7 @@ async def get_trace(trace_id: str) -> Optional[Dict[str, Any]]:
         "steps": detail.get("steps", []),
         "answer": detail.get("answer", ""),
         "error": detail.get("error"),
+        "sources": detail.get("sources", []),
     }
 
 

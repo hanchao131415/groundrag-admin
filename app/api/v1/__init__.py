@@ -1,7 +1,7 @@
 from fastapi import APIRouter
 
 from app.core.dependency import DependPermission
-from app.rag.api import document_router, indexing_router, knowledge_router, search_router, stats_router, status_router, traces_router
+from app.rag.api import document_router, indexing_router, search_router, stats_router, status_router, traces_router
 
 from .apis import apis_router
 from .auditlog import auditlog_router
@@ -22,7 +22,6 @@ v1_router.include_router(menus_router, prefix="/menu", dependencies=[DependPermi
 v1_router.include_router(apis_router, prefix="/api", dependencies=[DependPermission])
 v1_router.include_router(depts_router, prefix="/dept", dependencies=[DependPermission])
 v1_router.include_router(auditlog_router, prefix="/auditlog", dependencies=[DependPermission])
-v1_router.include_router(knowledge_router, prefix="/rag/knowledge-bases", tags=["rag-knowledge-bases"])
 v1_router.include_router(search_router, prefix="", tags=["rag-search", "rag-chat"])
 v1_router.include_router(status_router, prefix="", tags=["rag-status"])
 v1_router.include_router(indexing_router, prefix="", tags=["rag-indexing"])

@@ -419,9 +419,22 @@ async def test_get_trace_returns_full_detail_or_none(database):
     assert found is not None
     assert found["status"] == "error"
     assert found["error"] == "boom"
+    assert found["sources"] == []
 
     missing = await get_trace("does-not-exist")
     assert missing is None
+
+
+async def test_get_trace_returns_source_summaries(database):
+    from app.rag.services.traces import get_trace
+
+    sources = [{"source": "IT部/manual.md", "department": "IT部", "score": 0.91, "excerpt": "Docker 摘要"}]
+    await _make_query_log(trace_id="tr-sources", detail_json=json_dumps({"sources": sources}))
+
+    found = await get_trace("tr-sources")
+
+    assert found is not None
+    assert found["sources"] == sources
 
 
 async def test_trace_stats_aggregates(database):

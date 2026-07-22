@@ -10,15 +10,17 @@
       </div>
 
       <div w-320 flex-col px-20 py-35>
-        <h5 f-c-c text-24 font-normal color="#6a6a6a">
-          <icon-custom-logo mr-10 text-50 color-primary />{{ $t('app_name') }}
-        </h5>
+        <div class="login-brand">
+          <icon-custom-logo text-54 color-primary />
+          <h1>{{ $t('views.login.product_name') }}</h1>
+          <p>{{ $t('views.login.product_subtitle') }}</p>
+        </div>
         <div mt-30>
           <n-input
             v-model:value="loginInfo.username"
             autofocus
             class="h-50 items-center pl-10 text-16"
-            placeholder="admin"
+            :placeholder="$t('views.login.placeholder_username')"
             :maxlength="20"
           />
         </div>
@@ -28,7 +30,7 @@
             class="h-50 items-center pl-10 text-16"
             type="password"
             show-password-on="mousedown"
-            placeholder="123456"
+            :placeholder="$t('views.login.placeholder_password')"
             :maxlength="20"
             @keypress.enter="handleLogin"
           />
@@ -68,15 +70,7 @@ const loginInfo = ref({
   password: '',
 })
 
-initLoginInfo()
-
-function initLoginInfo() {
-  const localLoginInfo = lStorage.get('loginInfo')
-  if (localLoginInfo) {
-    loginInfo.value.username = localLoginInfo.username || ''
-    loginInfo.value.password = localLoginInfo.password || ''
-  }
-}
+lStorage.remove('loginInfo')
 
 const loading = ref(false)
 async function handleLogin() {
@@ -106,3 +100,28 @@ async function handleLogin() {
   loading.value = false
 }
 </script>
+
+<style scoped>
+.login-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  color: #253238;
+  text-align: center;
+}
+
+.login-brand h1 {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 650;
+  letter-spacing: 0;
+}
+
+.login-brand p {
+  margin: 0;
+  color: #607078;
+  font-size: 13px;
+  line-height: 1.6;
+}
+</style>

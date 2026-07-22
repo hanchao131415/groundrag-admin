@@ -32,7 +32,7 @@ export default defineConfig(({ command, mode }) => {
         ? {
             [VITE_BASE_API]: {
               ...PROXY_CONFIG[VITE_BASE_API],
-              target: 'http://127.0.0.1:8000',
+              target: 'http://127.0.0.1:8001',
             },
           }
         : undefined,

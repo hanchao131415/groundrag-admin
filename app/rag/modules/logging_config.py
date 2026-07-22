@@ -23,6 +23,9 @@ def setup_logging(level: int = logging.INFO):
     # root logger：logging.getLogger() 不传名就是"根 logger"
     # 所有模块 logging.getLogger(__name__) 的日志最终都会冒泡到 root
     root = logging.getLogger()
+    rag_logger = logging.getLogger("app.rag")
+    rag_logger.setLevel(level)
+    rag_logger.propagate = True
     # 幂等关键点：如果 root 已经挂了 handler，说明之前初始化过，直接返回
     # （main.py 调一次、api.py 再调一次，不会重复加 handler → 不会日志翻倍）
     if root.handlers:

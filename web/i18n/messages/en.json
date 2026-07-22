@@ -10,8 +10,12 @@
   },
   "views": {
     "login": {
+      "product_name": "GroundRAG Admin",
+      "product_subtitle": "Department-isolated knowledge management and intelligent Q&A",
       "text_login": "Login",
       "message_input_username_password": "Please enter username and password",
+      "placeholder_username": "Enter your username",
+      "placeholder_password": "Enter your password",
       "message_verifying": "Verifying...",
       "message_login_success": "Login successful"
     },
@@ -31,7 +35,9 @@
         "available_stale": "Service available, index update required",
         "index_missing": "Index has not been built",
         "warming": "Service warming up",
-        "failed": "Initialization or build failed"
+        "failed": "Initialization or build failed",
+        "not_ready_title": "RAG is not ready",
+        "loading_detail": "The embedding model or index is loading in the background. Status refreshes automatically."
       },
       "freshness": {
         "current_title": "Index is up to date",
@@ -52,6 +58,66 @@
         "stage_embedding": "Generating embeddings",
         "stage_dept_index": "Building department indexes",
         "stage_publishing": "Publishing the new index"
+      },
+      "chat": {
+        "title": "Intelligent Q&A",
+        "question_placeholder": "Ask a question based on your knowledge base...",
+        "ask": "Ask",
+        "answer": "Answer",
+        "retrieving": "Retrieving...",
+        "generating": "Generating...",
+        "cache_hit": "Cache hit",
+        "step_understand": "Understanding",
+        "step_retrieve": "Retrieving",
+        "step_generate": "Generating",
+        "sources": "Sources · {count}",
+        "unknown_source": "Unknown source",
+        "empty_description": "Enter a question to start a knowledge-base conversation",
+        "generation_failed": "Generation failed: {error}",
+        "empty_result": "No relevant content was found",
+        "not_ready": "RAG is not ready. Build the knowledge base index first.",
+        "request_failed": "Question failed: {error}"
+      },
+      "documents": {
+        "status_pending": "Pending upload",
+        "status_ready": "Stored",
+        "status_failed": "Storage failed",
+        "storage_key": "Disk storage key",
+        "status_help_title": "Document status",
+        "status_help_detail": "Document status indicates whether the source file is stored. It does not mean the file is included in the vector index; use the index status above to decide whether rebuilding is required.",
+        "storage_root": "File root: data/docs/<department>/. The disk storage key is the actual path relative to this root."
+      },
+      "traces": {
+        "title": "Query Traces",
+        "total_queries": "Total queries",
+        "succeeded": "Succeeded",
+        "failed": "Failed",
+        "avg_duration": "Average duration",
+        "total_cost": "Total cost",
+        "refresh": "Refresh",
+        "time": "Time",
+        "user": "User",
+        "question": "Question",
+        "answer": "Answer",
+        "status": "Status",
+        "duration": "Duration",
+        "steps": "Steps",
+        "cost": "Cost",
+        "actions": "Actions",
+        "detail": "Detail",
+        "detail_title": "Trace Detail",
+        "summary": "Run Summary",
+        "source_count": "Sources",
+        "qa": "Question and Answer",
+        "error": "Error",
+        "timeline": "Execution Timeline",
+        "input": "Input",
+        "output": "Output",
+        "sources": "Source Documents",
+        "no_steps": "No step data",
+        "no_sources": "This legacy trace has no saved source summaries",
+        "load_failed": "Failed to load trace data",
+        "detail_failed": "Failed to load trace detail: {error}"
       }
     },
     "profile": {

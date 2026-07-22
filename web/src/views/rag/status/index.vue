@@ -1,20 +1,22 @@
 <script setup>
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref } from 'vue'
 import { NAlert, NButton, NCard, NGi, NGrid, NSpace, NSpin, NStatistic, NTag } from 'naive-ui'
+import { storeToRefs } from 'pinia'
 
 import CommonPage from '@/components/page/CommonPage.vue'
 import TheIcon from '@/components/icon/TheIcon.vue'
+import IndexFreshnessAlert from '@/components/rag/IndexFreshnessAlert.vue'
 
 import ragApi from '@/api/rag'
+import { useRagStatusStore } from '@/store'
+import { ragReadiness } from '@/utils/rag-freshness'
 
 defineOptions({ name: 'RAG 状态' })
 
-const loading = ref(true)
 const building = ref(false)
-const status = ref({ ready: false, index_loaded: false, chunk_count: 0, department_count: 0, embedding_model: '', errors: [] })
-let timer = null
-let pollCount = 0
-const MAX_POLL = 30
+const ragStatusStore = useRagStatusStore()
+const { loading, status } = storeToRefs(ragStatusStore)
+const readiness = computed(() => ragReadiness(status.value))
 
 async function buildIndex() {
   building.value = true
@@ -22,45 +24,48 @@ async function buildIndex() {
     const res = await ragApi.buildIndex()
     const d = res.data || {}
     window.$message?.success('索引构建完成: ' + (d.chunks || 0) + ' 个块')
-    await refresh()
+    await ragStatusStore.refresh()
   } catch (e) {
     window.$message?.error('构建失败: ' + (e.response?.data?.detail || e.message))
-  } finally { building.value = false }
-}
-
-async function refresh() {
-  try {
-    const res = await ragApi.getRagStatus()
-    status.value = res.data || status.value
-  } catch (e) { /* status endpoint is public */ }
-  finally { loading.value = false; pollCount++ }
-  if (status.value.ready || pollCount >= MAX_POLL) {
-    if (timer) { clearInterval(timer); timer = null }
+  } finally {
+    building.value = false
   }
 }
 
-onMounted(() => { refresh(); timer = setInterval(refresh, 3000) })
-onUnmounted(() => { if (timer) clearInterval(timer) })
+// keep-alive 下切走不触发 onUnmounted,用 onActivated/onDeactivated 管理轮询,避免后台泄漏
+onMounted(() => ragStatusStore.startPolling())
+onActivated(() => ragStatusStore.startPolling())
+onDeactivated(() => ragStatusStore.stopPolling())
+onUnmounted(() => ragStatusStore.stopPolling())
 </script>
 
 <template>
   <CommonPage title="RAG 状态">
-    <div style="max-width:900px;margin:0 auto;">
-      <NSpace vertical :size="16" style="width:100%">
+    <div style="max-width: 900px; margin: 0 auto">
+      <NSpace vertical :size="16" style="width: 100%">
         <NSpace align="center">
-          <NButton size="small" @click="refresh" :loading="loading">
+          <NButton size="small" :loading="loading" @click="ragStatusStore.refresh">
             <TheIcon icon="material-symbols:refresh" :size="16" class="mr-1" />刷新
           </NButton>
-          <NButton size="small" type="primary" @click="buildIndex" :loading="building" :disabled="building">
-            <TheIcon icon="material-symbols:build" :size="16" class="mr-1" />构建索引
-          </NButton>
-          <NTag v-if="!status.ready" type="warning" size="small">
-            <TheIcon icon="material-symbols:sync" :size="14" class="mr-1" />等待 RAG 就绪中...
-          </NTag>
-          <NTag v-if="status.ready" type="success" size="small">
-            <TheIcon icon="material-symbols:check-circle" :size="14" class="mr-1" />RAG 已就绪
+          <NTag :type="readiness.type" size="small">
+            <TheIcon
+              :icon="
+                readiness.state === 'fully_ready'
+                  ? 'material-symbols:check-circle'
+                  : 'material-symbols:info'
+              "
+              :size="14"
+              class="mr-1"
+            />{{ $t(readiness.labelKey) }}
           </NTag>
         </NSpace>
+
+        <IndexFreshnessAlert
+          :status="status"
+          :building="building"
+          :show-build-action="true"
+          @build="buildIndex"
+        />
 
         <NSpin :show="loading">
           <NGrid :cols="3" :x-gap="12" :y-gap="12">
@@ -100,18 +105,25 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
           </NGrid>
 
           <template v-if="status.errors && status.errors.length > 0">
-            <NAlert type="warning" title="初始化警告" style="margin-top:16px">
+            <NAlert type="warning" title="初始化警告" style="margin-top: 16px">
               <template #default>
-                <div v-for="(e, i) in status.errors" :key="i"
-                     style="padding:4px 0;word-break:break-all;line-height:1.6;font-size:13px">
+                <div
+                  v-for="(e, i) in status.errors"
+                  :key="i"
+                  style="padding: 4px 0; word-break: break-all; line-height: 1.6; font-size: 13px"
+                >
                   {{ i + 1 }}. {{ e }}
                 </div>
               </template>
             </NAlert>
-            <NAlert v-if="status.errors.some(e => e.includes('依赖版本不匹配'))" type="info" style="margin-top:8px" title="解决方法">
+            <NAlert
+              v-if="status.errors.some((e) => e.includes('依赖版本不匹配'))"
+              type="info"
+              style="margin-top: 8px"
+              title="解决方法"
+            >
               RAG 依赖可能未正确安装。请在项目目录执行：
-              <br/><code>uv sync --extra rag</code>
-              <br/>然后重启应用。
+              <br /><code>uv sync --extra rag</code> <br />然后重启应用。
             </NAlert>
           </template>
         </NSpin>

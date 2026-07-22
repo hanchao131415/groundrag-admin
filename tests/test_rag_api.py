@@ -67,6 +67,34 @@ async def test_chat_requires_permission():
     assert response.status_code in (403, 503)
 
 
+@pytest.mark.asyncio
+async def test_chat_stream_logs_failure_context_and_traceback(monkeypatch, caplog):
+    from app.rag.services.search import SearchService
+
+    user = User(id=7, username="tester", is_superuser=True)
+    app = build_rag_app(user)
+
+    async def broken_stream(*_args, **_kwargs):
+        raise RuntimeError("stream exploded")
+        yield
+
+    monkeypatch.setattr(SearchService, "chat_stream", broken_stream)
+    caplog.set_level("INFO", logger="app.rag.api.search")
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(
+            "/api/v1/rag/chat/stream",
+            json={"question": "服务器组成", "top_k": 3},
+        )
+
+    assert response.status_code == 200
+    assert "event: error" in response.text
+    assert "rag_chat_stream_failed" in caplog.text
+    assert "user_id=7" in caplog.text
+    assert "question=服务器组成" in caplog.text
+    assert "RuntimeError: stream exploded" in caplog.text
+
+
 def test_rag_api_routers_are_registered():
     from app.rag.api import document_router, search_router, status_router
     assert document_router is not None

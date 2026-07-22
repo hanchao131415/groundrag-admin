@@ -1,8 +1,11 @@
 """Tests for unified retrieval pipeline — RetrievalCandidate, finalize_candidates."""
 
+import logging
+
 from langchain_core.documents import Document
 
 from app.rag.modules.retrieval_optimization import (
+    RetrievalOptimizationModule,
     RetrievalCandidate,
     finalize_candidates,
     _rrf_fuse_candidates,
@@ -10,6 +13,48 @@ from app.rag.modules.retrieval_optimization import (
     _apply_threshold_candidates,
     _doc_key,
 )
+
+
+class _FakeVectorStore:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def similarity_search_with_score(self, _query, *, k):
+        return self.rows[:k]
+
+
+class _FakeBM25:
+    def __init__(self, docs):
+        self.docs = docs
+
+    def invoke(self, _query):
+        return self.docs
+
+
+def _make_candidate_retrieval():
+    it_doc = Document(
+        page_content="private document body",
+        metadata={"source": "IT部/manual.md", "chunk_index": 0, "department": "IT部"},
+    )
+    public_doc = Document(
+        page_content="public document body",
+        metadata={"source": "公共/notice.md", "chunk_index": 0, "department": "公共"},
+    )
+    retrieval = object.__new__(RetrievalOptimizationModule)
+    retrieval.vector_search_k = 5
+    retrieval.bm25_search_k = 5
+    retrieval.rrf_k = 60
+    retrieval.vector_score_threshold = 0.3
+    retrieval.rerank_threshold = 0.3
+    retrieval.reranker = None
+    retrieval.vectorstore = _FakeVectorStore([(it_doc, 0.91), (public_doc, 0.82)])
+    retrieval.bm25_retriever = _FakeBM25([public_doc, it_doc])
+    retrieval.dept_indexes = {
+        "IT部": _FakeVectorStore([(it_doc, 0.91)]),
+        "公共": _FakeVectorStore([(public_doc, 0.82)]),
+    }
+    retrieval.chunks = [it_doc, public_doc]
+    return retrieval
 
 
 def _make_doc(source: str, chunk_index: int = 0, content: str = "") -> Document:
@@ -117,3 +162,44 @@ def test_doc_key_stable():
     assert "5" in key
     doc2 = _make_doc("dir/report.md", chunk_index=5)
     assert _doc_key(doc2) == key
+
+
+def test_hybrid_candidate_path_logs_stage_counts(caplog):
+    retrieval = _make_candidate_retrieval()
+    original_metadata = [dict(doc.metadata) for doc in retrieval.chunks]
+    caplog.set_level(logging.INFO, logger="app.rag.modules.retrieval_optimization")
+
+    result = retrieval._hybrid_search_candidates("服务器组成", top_k=3)
+
+    assert "rag_retrieval_vector" in caplog.text
+    assert "rag_retrieval_bm25" in caplog.text
+    assert "rag_retrieval_fusion" in caplog.text
+    assert "rag_retrieval_rerank" in caplog.text
+    assert "rag_retrieval_final" in caplog.text
+    assert "scope=*" in caplog.text
+    assert "private document body" not in caplog.text
+    assert [doc.metadata for doc in retrieval.chunks] == original_metadata
+    assert result
+
+
+def test_scoped_candidate_path_logs_scope_and_stage_counts(caplog, monkeypatch):
+    retrieval = _make_candidate_retrieval()
+    original_metadata = [dict(doc.metadata) for doc in retrieval.chunks]
+    monkeypatch.setattr(
+        "app.rag.modules.retrieval_optimization.BM25Retriever.from_documents",
+        lambda docs, **_kwargs: _FakeBM25(docs),
+    )
+    caplog.set_level(logging.INFO, logger="app.rag.modules.retrieval_optimization")
+
+    result = retrieval.permission_aware_search_candidates("服务器组成", ["IT部"], top_k=3)
+
+    assert "scope=IT部,公共" in caplog.text
+    assert "rag_retrieval_vector" in caplog.text
+    assert "rag_retrieval_bm25" in caplog.text
+    assert "rag_retrieval_fusion" in caplog.text
+    assert "rag_retrieval_rerank" in caplog.text
+    assert "enabled=false" in caplog.text
+    assert "rag_retrieval_final" in caplog.text
+    assert "private document body" not in caplog.text
+    assert [doc.metadata for doc in retrieval.chunks] == original_metadata
+    assert result

@@ -25,6 +25,7 @@ import logging
 import os
 import shutil
 import threading
+import time
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -143,40 +144,40 @@ class RAGRuntime:
         _log("[1/6] 加载文档处理模块...")
         try:
             self._init_data_prep()
-            _log("  ✓ 文档处理模块就绪")
+            _log("  [OK] 文档处理模块就绪")
         except Exception as exc:
             msg = f"文档处理模块: {_short_error(exc)}"
-            _log("  ✗ %s", msg, level="warning")
+            _log("  [ERROR] %s", msg, level="warning")
             self._errors.append(msg)
 
         _log("[2/6] 加载嵌入模型 + FAISS 索引...")
         try:
             self._init_index()
             if self._index and self._index.vectorstore:
-                _log("  ✓ 索引已加载，向量数: %s", self._index.vectorstore.index.ntotal)
+                _log("  [OK] 索引已加载，向量数: %s", self._index.vectorstore.index.ntotal)
             else:
                 _log("  - 索引文件不存在，将在首次构建时创建")
         except Exception as exc:
             msg = f"索引/嵌入模块: {_short_error(exc)}"
-            _log("  ✗ %s", msg, level="warning")
+            _log("  [ERROR] %s", msg, level="warning")
             self._errors.append(msg)
 
         _log("[3/6] 初始化追踪器...")
         try:
             self._init_tracer()
-            _log("  ✓ 追踪器就绪")
+            _log("  [OK] 追踪器就绪")
         except Exception as exc:
             msg = f"追踪模块: {_short_error(exc)}"
-            _log("  ✗ %s", msg, level="warning")
+            _log("  [ERROR] %s", msg, level="warning")
             self._errors.append(msg)
 
         _log("[4/6] 初始化缓存...")
         try:
             self._init_cache()
-            _log("  ✓ 缓存就绪")
+            _log("  [OK] 缓存就绪")
         except Exception as exc:
             msg = f"缓存模块: {_short_error(exc)}"
-            _log("  ✗ %s", msg, level="warning")
+            _log("  [ERROR] %s", msg, level="warning")
             self._errors.append(msg)
 
         if self._index is not None and self._index.vectorstore is not None:
@@ -184,10 +185,10 @@ class RAGRuntime:
             try:
                 self._init_retrieval()
                 dept_count = len(self._retrieval.dept_indexes) if self._retrieval and self._retrieval.dept_indexes else 0
-                _log("  ✓ 检索模块就绪，部门索引: %s 个", dept_count)
+                _log("  [OK] 检索模块就绪，部门索引: %s 个", dept_count)
             except Exception as exc:
                 msg = f"检索模块: {_short_error(exc)}"
-                _log("  ✗ %s", msg, level="warning")
+                _log("  [ERROR] %s", msg, level="warning")
                 self._errors.append(msg)
         else:
             _log("[5/6] 跳过检索模块（索引未加载）")
@@ -195,10 +196,10 @@ class RAGRuntime:
         _log("[6/6] 连接 LLM 生成模块...")
         try:
             self._init_generation()
-            _log("  ✓ LLM 生成模块就绪（供应商: %s, 模型: %s）", self._config.llm_provider, self._config.llm_model)
+            _log("  [OK] LLM 生成模块就绪（供应商: %s, 模型: %s）", self._config.llm_provider, self._config.llm_model)
         except Exception as exc:
             msg = f"生成模块: {_short_error(exc)}"
-            _log("  ✗ %s", msg, level="warning")
+            _log("  [ERROR] %s", msg, level="warning")
             self._errors.append(msg)
 
         self._set_phase("ready" if self.is_ready else "degraded")
@@ -226,9 +227,18 @@ class RAGRuntime:
 
     def _init_index(self) -> None:
         from app.rag.modules.index_construction import IndexConstructionModule
+        from app.rag.services.snapshot import resolve_current_version
+
+        index_root = Path(self._config.index_save_path)
+        try:
+            load_path = resolve_current_version(index_root)
+        except FileNotFoundError:
+            # 兼容版本化发布机制引入前直接保存在根目录的旧索引。
+            load_path = index_root
+
         self._index = IndexConstructionModule(
             model_name=self._config.embedding_model,
-            index_save_path=self._config.index_save_path,
+            index_save_path=str(load_path),
             cache_folder=self._config.model_cache_dir,
         )
         self._index.load_index()
@@ -241,10 +251,14 @@ class RAGRuntime:
 
             self._reranker = Reranker(cache_dir=self._config.model_cache_dir)
         except Exception:
-            logger.info("Reranker not available, retrieval will skip rerank step")
+            logger.warning("Reranker not available, retrieval will skip rerank step", exc_info=True)
             self._reranker = None
 
         chunks = self._data_prep.chunks if self._data_prep else []
+        if not chunks:
+            chunks = _restore_chunks_from_vectorstore(self._index.vectorstore)
+            if self._data_prep is not None:
+                self._data_prep.chunks = chunks
         dept_indexes = {}
         if self._index.vectorstore is not None:
             try:
@@ -446,9 +460,30 @@ class RAGRuntime:
         # 注意:这里的 department_ids 实际是部门名字符串列表(引擎用名字而非 ID)。
         # 超管传 None 表示全库检索;普通用户传 ["IT部","公共"] 等。
         dept_list = list(department_ids) if department_ids is not None else None
+        query_summary = _bounded_log_text(query, 100)
+        department_summary = ",".join(_bounded_log_text(item, 40) for item in (dept_list or ())) or "*"
+        started_at = time.perf_counter()
+        logger.info(
+            "rag_retrieval_started query=%s top_k=%d departments=%s",
+            query_summary,
+            k,
+            department_summary,
+        )
         snapshot = self.capture_snapshot()
         candidates = await self._execution.run_query(
             self._retrieve_sync, snapshot, query, dept_list, k
+        )
+
+        sources = ",".join(
+            f"{_bounded_log_text(candidate.document.metadata.get('source', ''), 80)}@"
+            f"{_bounded_log_text(candidate.document.metadata.get('department', ''), 40)}"
+            for candidate in candidates[:5]
+        ) or "-"
+        logger.info(
+            "rag_retrieval_completed results=%d elapsed_ms=%.1f sources=%s",
+            len(candidates),
+            (time.perf_counter() - started_at) * 1000,
+            sources,
         )
 
         return [
@@ -516,6 +551,7 @@ class RAGRuntime:
             t0 = time_it()
             docs = await self.retrieve(question, department_ids=department_ids)
             if trace is not None:
+                trace["sources"] = _trace_sources(docs)
                 self._tracer.step(trace, "retrieve", question[:200], f"{len(docs)} docs", elapsed_ms(t0))
 
             t0 = time_it()
@@ -600,6 +636,7 @@ class RAGRuntime:
             docs = await self.retrieve(question, department_ids=department_ids)
             t_retrieve = elapsed_ms(t0)
             if trace is not None:
+                trace["sources"] = _trace_sources(docs)
                 self._tracer.step(trace, "retrieve", question[:200], f"{len(docs)} docs", t_retrieve)
 
             sources = [
@@ -725,7 +762,7 @@ class RAGRuntime:
             index_version=self._build_status.build_id or "legacy",
             generation_config_hash=_compute_config_hash(self._config),
         )
-        return await self._cache.get(key, question)
+        return await self._cache.get(key)
 
     async def cache_store(
         self,
@@ -744,7 +781,7 @@ class RAGRuntime:
             index_version=self._build_status.build_id or "legacy",
             generation_config_hash=_compute_config_hash(self._config),
         )
-        await self._cache.put(key, question, answer)
+        await self._cache.put(key, answer)
 
     # ------------------------------------------------------------------
     # Index management
@@ -962,10 +999,38 @@ def _department_signature(department_ids: Optional[Sequence[int]]) -> str:
     return ",".join(str(d) for d in sorted(department_ids))
 
 
+def _bounded_log_text(value: Any, limit: int) -> str:
+    """压缩并截断日志字段,避免多行内容或超长输入污染控制台。"""
+    return " ".join(str(value).split())[:limit]
+
+
+def _trace_sources(docs: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """构建有界的 Trace 来源摘要，避免持久化完整文档与 metadata。"""
+    return [
+        {
+            "source": _bounded_log_text(document.get("source", ""), 255),
+            "department": _bounded_log_text(document.get("department", ""), 80),
+            "score": document.get("score"),
+            "excerpt": _bounded_log_text(document.get("content", ""), 300),
+        }
+        for document in docs[:5]
+    ]
+
+
 def _vector_dimension(vectorstore: Any) -> int:
     """从已构建的 FAISS 索引读取维度，避免依赖封装库的私有模型属性。"""
     index = getattr(vectorstore, "index", None)
     return int(getattr(index, "d", 0) or 0)
+
+
+def _restore_chunks_from_vectorstore(vectorstore: Any) -> list[Any]:
+    """按 FAISS 物理位置顺序从持久化 docstore 恢复文档块。"""
+    position_map = getattr(vectorstore, "index_to_docstore_id", {})
+    document_map = getattr(getattr(vectorstore, "docstore", None), "_dict", {})
+    chunks = [document_map.get(position_map[position]) for position in sorted(position_map)]
+    if any(chunk is None for chunk in chunks):
+        raise RuntimeError("FAISS docstore is inconsistent with index mapping")
+    return chunks
 
 
 def _compute_corpus_hash(chunks: list) -> str:

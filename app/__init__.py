@@ -21,6 +21,13 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 
+def configure_rag_logging() -> None:
+    """配置 RAG 标准库日志,复用宿主进程已有的 handler。"""
+    from app.rag.modules.logging_config import setup_logging
+
+    setup_logging(logging.INFO)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_data()
@@ -68,4 +75,5 @@ def create_app() -> FastAPI:
     return app
 
 
+configure_rag_logging()
 app = create_app()

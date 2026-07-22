@@ -85,13 +85,13 @@ class Reranker:
         self.model = AutoModelForSequenceClassification.from_pretrained(
             model_name,
             cache_dir=cache_dir,
-            torch_dtype=torch.float32,  # CPU 上用 float32 最稳（fp16 在 CPU 上支持差且慢）
-            device_map="cpu",           # 强制放 CPU，避免在没有 GPU 的机器上报错
+            dtype=torch.float32,  # CPU 上用 float32 最稳（fp16 在 CPU 上支持差且慢）
         )
+        self._device = torch.device("cpu")
+        # 显式移到 CPU，避免 device_map 强制引入 accelerate 依赖。
+        self.model.to(self._device)
         # 切到推理模式：关闭 dropout 等训练期行为，保证打分稳定可复现。
         self.model.eval()
-        # 记录运行设备，后面把输入张量 .to(self._device) 时用，保持与模型所在设备一致。
-        self._device = torch.device("cpu")
 
         logger.info("reranker 加载完成 (CPU, 约 1.1GB 内存)")
 
@@ -116,49 +116,7 @@ class Reranker:
         if not docs:
             return []
 
-        import torch  # 延迟导入，理由同 __init__
-
-        # 构造 cross-encoder 的输入：每个元素是 [query, doc正文] 文本对。
-        # tokenizer 会把它们拼成 "[CLS] query [SEP] doc [SEP]" 让两个序列在模型内交互。
-        # 用 page_content（纯文本正文）而非整个 Document，元数据不参与语义打分。
-        pairs = [[query, d.page_content] for d in docs]
-
-        # ---------------- 分批推理 ----------------
-        # 为什么要分批：
-        #   - 一次把几十条 512 长度的 pair 全塞进模型，CPU 内存/CACHE 顶不住（尤其大候选量时）；
-        #   - batch_size=16 是经验值：CPU 上吞吐与内存占用的折中，单批约几百 MB 临时显存/内存，
-        #     即使候选上百条也能稳定跑完；GPU 上可以调大（如 32/64）。
-        scores = []
-        batch_size = 16
-        # range(start, end, step)：每次跳 batch_size 步，i 是每批的起始下标。
-        for i in range(0, len(pairs), batch_size):
-            # 切出当前这一批文本对（最多 batch_size 条）。
-            batch = pairs[i:i + batch_size]
-            # tokenizer 批量编码：返回 dict{input_ids, attention_mask, token_type_ids}
-            inputs = self.tokenizer(
-                batch,
-                padding=True,        # 把本批内短序列 pad 到该批最长长度，便于组张量并行计算
-                truncation=True,     # 超长截断（保护 max_length）
-                return_tensors="pt", # 返回 PyTorch 张量（"pt" = pytorch）；也可 "tf"/"np"
-                max_length=512,      # 截断上限 512，是 BERT 类模型的标准上下文窗口
-            )
-            # 把输入张量搬到模型所在设备（这里是 CPU，这一步保持代码与"换 GPU"兼容）。
-            # inputs 是 dict，遍历每个 value（input_ids、attention_mask…）逐个 .to(device)。
-            inputs = {k: v.to(self._device) for k, v in inputs.items()}
-            # torch.no_grad()：推理时关闭梯度计算与计算图构建，省内存、提速。
-            with torch.no_grad():
-                # model(**inputs)：把 input_ids/attention_mask 解包成关键字参数喂给模型。
-                # .logits：取分类头输出，形状 [batch, 1]（每个 pair 一个相关性标量）。
-                # .squeeze(-1)：去掉末尾长度为 1 的维度 → [batch]，得到每个 pair 一个分数。
-                logits = self.model(**inputs).logits.squeeze(-1)
-                # sigmoid 归一化到 [0,1]，和 FlagReranker normalize=True 一致
-                # logit 是任意实数，sigmoid 把它压成概率；分越大表示越相关，便于横向比较与阈值过滤。
-                batch_scores = torch.sigmoid(logits).tolist()
-            # tolist() 在 batch=1 时会返回单个 float 而非 list，这里统一成 list 方便 extend。
-            if isinstance(batch_scores, float):
-                batch_scores = [batch_scores]
-            # 把本批分数累加进总分数列表（顺序与 pairs/docs 对齐）。
-            scores.extend(batch_scores)
+        scores = self.compute_score(query, docs)
 
         # ---------------- 排序 ----------------
         # zip(docs, scores)：把文档和它的分数两两配对成 (doc, score) 元组列表。
@@ -177,3 +135,28 @@ class Reranker:
         result = [d for d, _ in ranked]
         # top_n 截断：传了就返回前 N 个，没传(None)就返回全部（顺序仍是降序）。
         return result[:top_n] if top_n else result
+
+    def compute_score(self, query: str, docs: List[Document]) -> List[float]:
+        """批量计算 query 与候选文档的归一化相关性分数。"""
+        if not docs:
+            return []
+
+        import torch
+
+        pairs = [[query, document.page_content] for document in docs]
+        scores: List[float] = []
+        for start in range(0, len(pairs), 16):
+            inputs = self.tokenizer(
+                pairs[start:start + 16],
+                padding=True,
+                truncation=True,
+                return_tensors="pt",
+                max_length=512,
+            )
+            inputs = {key: value.to(self._device) for key, value in inputs.items()}
+            with torch.no_grad():
+                batch_scores = torch.sigmoid(self.model(**inputs).logits.squeeze(-1)).tolist()
+            if isinstance(batch_scores, float):
+                batch_scores = [batch_scores]
+            scores.extend(float(score) for score in batch_scores)
+        return scores
