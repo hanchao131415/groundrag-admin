@@ -25,8 +25,9 @@ import logging
 import os
 import shutil
 import threading
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, AsyncIterator, Dict, List, Optional, Sequence
 
 from app.models.enums import RAGQueryStatus
@@ -254,7 +255,15 @@ class RAGRuntime:
         self._retrieval = self._create_retrieval(
             self._index.vectorstore, chunks, dept_indexes, self._config.index_save_path
         )
-        self._snapshot = self._make_snapshot(self._build_status.build_id or "legacy")
+        manifest = self._load_published_manifest()
+        version = manifest.build_id if manifest is not None else "legacy"
+        if manifest is not None:
+            self._build_status = BuildStatus(
+                state="succeeded",
+                build_id=manifest.build_id,
+                last_success_at=manifest.created_at,
+            )
+        self._snapshot = self._make_snapshot(version, manifest=manifest)
 
     def _create_retrieval(self, vectorstore, chunks, dept_indexes, index_save_dir):
         """Create an isolated retrieval graph for one index version."""
@@ -269,14 +278,14 @@ class RAGRuntime:
             index_save_dir=index_save_dir,
         )
 
-    def _make_snapshot(self, version: str):
+    def _make_snapshot(self, version: str, manifest: Any = None):
         """Freeze the currently initialized retrieval graph into one query snapshot."""
         from app.rag.services.snapshot import RAGSnapshot
 
         retrieval = self._retrieval
         return RAGSnapshot(
             version=version,
-            manifest=None,
+            manifest=manifest,
             vectorstore=self._index.vectorstore if self._index else None,
             bm25_retriever=getattr(retrieval, "bm25_retriever", None),
             department_vectorstores=getattr(retrieval, "dept_indexes", {}) or {},
@@ -285,6 +294,23 @@ class RAGRuntime:
             reranker=self._reranker,
             retrieval=retrieval,
         )
+
+    def _load_published_manifest(self):
+        """从 CURRENT 指针恢复已发布清单；损坏时降级为缺失状态。"""
+        from app.rag.services.index_manifest import IndexManifest
+
+        index_root = Path(self._config.index_save_path)
+        current = index_root / "CURRENT"
+        if not current.is_file():
+            return None
+        try:
+            build_id = current.read_text(encoding="utf-8").strip()
+            if not build_id:
+                return None
+            return IndexManifest.load_and_validate(index_root / "versions" / build_id)
+        except Exception as exc:
+            logger.warning("Published RAG manifest unavailable: %s", exc)
+            return None
 
     def capture_snapshot(self):
         """Capture the immutable reference used for the entire query."""
@@ -357,6 +383,45 @@ class RAGRuntime:
             warmup_started_at=self._warmup_started_at,
             warmup_finished_at=self._warmup_finished_at,
         )
+
+    async def status_with_freshness(self) -> Dict[str, Any]:
+        """Return readiness plus persistent document/index freshness metadata."""
+        from app.rag.services.index_freshness import IndexFreshnessEvaluator
+
+        payload = asdict(self.status)
+        manifest = getattr(self._snapshot, "manifest", None)
+        pending = 0
+        latest_change = ""
+        check_failed = False
+        try:
+            if manifest is not None:
+                pending, latest_change = await self._document_change_summary(manifest.created_at)
+        except Exception as exc:
+            check_failed = True
+            logger.warning("Unable to evaluate RAG index freshness: %s", exc)
+
+        freshness = IndexFreshnessEvaluator.evaluate(
+            manifest=manifest,
+            pending_document_changes=pending,
+            current_config_hash=_compute_config_hash(self._config),
+            build_state=self._build_status.state,
+            check_failed=check_failed,
+        )
+        payload.update(asdict(freshness))
+        payload["freshness_reasons"] = list(freshness.freshness_reasons)
+        payload["pending_document_changes"] = pending
+        payload["latest_document_change_at"] = latest_change
+        payload["last_indexed_at"] = getattr(manifest, "created_at", "") or ""
+        return payload
+
+    async def _document_change_summary(self, indexed_at: str) -> tuple[int, str]:
+        from app.models import KnowledgeDocument
+
+        changed = KnowledgeDocument.filter(updated_at__gt=indexed_at)
+        pending = await changed.count()
+        latest = await changed.order_by("-updated_at").first()
+        latest_change = latest.updated_at.isoformat() if latest and latest.updated_at else ""
+        return pending, latest_change
 
     # ------------------------------------------------------------------
     # Retrieval

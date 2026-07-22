@@ -45,6 +45,8 @@ async def test_rag_status_is_public():
     assert response.status_code == 200
     # 统一响应格式后,ready 在 data 字段内。值取决于磁盘索引状态,只验证类型不断言具体值。
     assert isinstance(response.json()["data"]["ready"], bool)
+    assert response.json()["data"]["index_freshness"] in {"current", "stale", "building", "failed", "missing"}
+    assert isinstance(response.json()["data"]["needs_rebuild"], bool)
 
 
 @pytest.mark.asyncio
