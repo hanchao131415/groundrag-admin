@@ -50,7 +50,7 @@ class IndexConstructionModule:
     这里只做"向量化 + 建索引"。
     """
 
-    def __init__(self, model_name: str = "BAAI/bge-small-zh-v1.5", index_save_path: str = "./vector_index"):
+    def __init__(self, model_name: str = "BAAI/bge-small-zh-v1.5", index_save_path: str = "./vector_index", cache_folder: str | None = None):
         """
         初始化索引构建模块
 
@@ -62,6 +62,7 @@ class IndexConstructionModule:
         # 记录配置，后续 setup_embeddings / save_index 都要用
         self.model_name = model_name
         self.index_save_path = index_save_path
+        self.cache_folder = cache_folder
         # 占位：embedding 模型和索引在后续方法中才真正初始化
         self.embeddings = None
         self.vectorstore = None
@@ -84,6 +85,7 @@ class IndexConstructionModule:
         
         self.embeddings = HuggingFaceEmbeddings(
             model_name=self.model_name,
+            cache_folder=self.cache_folder,
             # 强制 CPU 推理：本项目部署环境无 GPU，且 bge-small 在 CPU 上够快；
             # 显式写 'cpu' 是为了即便机器有 GPU 也不误用（避免 GPU 显存竞争）
             model_kwargs={'device': 'cpu'},

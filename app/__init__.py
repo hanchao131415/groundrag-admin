@@ -38,9 +38,19 @@ async def lifespan(app: FastAPI):
         except Exception as exc:
             logger.warning("RAG initialization skipped: %s", exc)
 
-    asyncio.ensure_future(_init_rag())
+    rag_task = asyncio.create_task(_init_rag(), name="rag-warmup")
+    rag_task.add_done_callback(
+        lambda task: logger.warning("RAG warmup failed: %s", task.exception())
+        if not task.cancelled() and task.exception()
+        else None
+    )
 
-    yield
+    try:
+        yield
+    finally:
+        if not rag_task.done():
+            rag_task.cancel()
+            await asyncio.gather(rag_task, return_exceptions=True)
     await Tortoise.close_connections()
 
 

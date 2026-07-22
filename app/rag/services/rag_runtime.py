@@ -74,6 +74,11 @@ class RAGStatus:
     build_stage: str = ""
     last_success_at: str = ""
     last_error: str = ""
+    phase: str = "idle"
+    phase_started_at: str = ""
+    phase_durations_ms: Dict[str, float] = field(default_factory=dict)
+    warmup_started_at: str = ""
+    warmup_finished_at: str = ""
 
 
 class RAGRuntime:
@@ -105,12 +110,31 @@ class RAGRuntime:
         )
         self._build_status = BuildStatus()
         self._snapshot: Any = None
+        self._initialize_task: Optional[asyncio.Task] = None
+        self._phase = "idle"
+        self._phase_started_at = ""
+        self._phase_durations_ms: Dict[str, float] = {}
+        self._warmup_started_at = ""
+        self._warmup_finished_at = ""
 
     # ------------------------------------------------------------------
     # Lifecycle
     # ------------------------------------------------------------------
 
     async def initialize(self) -> None:
+        """Run one shared warmup task without blocking the event loop."""
+        if self._initialize_task is None or self._initialize_task.done():
+            self._warmup_started_at = datetime.now(UTC).isoformat()
+            self._set_phase("initializing")
+            self._initialize_task = asyncio.create_task(asyncio.to_thread(self._initialize_sync))
+        try:
+            await self._initialize_task
+        finally:
+            if not self._warmup_finished_at:
+                self._set_phase("ready" if self.is_ready else "degraded")
+                self._warmup_finished_at = datetime.now(UTC).isoformat()
+
+    def _initialize_sync(self) -> None:
         """Eagerly initialize all RAG modules. Failures are collected, not raised."""
         self._errors.clear()
         _log("=== RAG 初始化开始 ===")
@@ -176,10 +200,20 @@ class RAGRuntime:
             _log("  ✗ %s", msg, level="warning")
             self._errors.append(msg)
 
+        self._set_phase("ready" if self.is_ready else "degraded")
+        self._warmup_finished_at = datetime.now(UTC).isoformat()
         ok = 6 - len(self._errors)
         _log("=== RAG 初始化完成: %s/6 模块就绪, %s 个错误 ===", ok, len(self._errors))
         if self._errors:
             _log("  错误详情: %s", self._errors, level="warning")
+
+    def _set_phase(self, phase: str) -> None:
+        now = datetime.now(UTC)
+        if self._phase_started_at:
+            started = datetime.fromisoformat(self._phase_started_at)
+            self._phase_durations_ms[self._phase] = (now - started).total_seconds() * 1000
+        self._phase = phase
+        self._phase_started_at = now.isoformat()
 
     def _init_data_prep(self) -> None:
         from app.rag.modules.data_preparation import DataPreparationModule
@@ -194,6 +228,7 @@ class RAGRuntime:
         self._index = IndexConstructionModule(
             model_name=self._config.embedding_model,
             index_save_path=self._config.index_save_path,
+            cache_folder=self._config.model_cache_dir,
         )
         self._index.load_index()
 
@@ -203,7 +238,7 @@ class RAGRuntime:
         try:
             from app.rag.modules.reranker import Reranker
 
-            self._reranker = Reranker()
+            self._reranker = Reranker(cache_dir=self._config.model_cache_dir)
         except Exception:
             logger.info("Reranker not available, retrieval will skip rerank step")
             self._reranker = None
@@ -274,11 +309,13 @@ class RAGRuntime:
         self._tracer = Tracer()
 
     def _init_cache(self) -> None:
-        from app.rag.services.cache_backend import LocalBoundedCache
+        from app.rag.services.cache_backend import LocalCacheBackend
 
-        self._cache = LocalBoundedCache(
+        self._cache = LocalCacheBackend(
+            cache_dir=self._config.cache_dir,
             max_entries=self._config.cache_max_entries,
             ttl_seconds=self._config.cache_ttl_seconds,
+            size_limit=self._config.disk_cache_size_mb * 1024 * 1024,
         )
 
     # ------------------------------------------------------------------
@@ -314,6 +351,11 @@ class RAGRuntime:
             build_stage=bs.stage,
             last_success_at=bs.last_success_at,
             last_error=bs.last_error,
+            phase=self._phase,
+            phase_started_at=self._phase_started_at,
+            phase_durations_ms=dict(self._phase_durations_ms),
+            warmup_started_at=self._warmup_started_at,
+            warmup_finished_at=self._warmup_finished_at,
         )
 
     # ------------------------------------------------------------------

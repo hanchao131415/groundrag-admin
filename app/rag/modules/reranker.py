@@ -60,7 +60,7 @@ class Reranker:
     # 好处：① 节省内存（不为每个实例建 __dict__）；② 拼错属性名会立刻报错，避免隐式 bug。
     __slots__ = ("tokenizer", "model", "_device")
 
-    def __init__(self, model_name: str = "BAAI/bge-reranker-base", llm=None):
+    def __init__(self, model_name: str = "BAAI/bge-reranker-base", llm=None, cache_dir: str | None = None):
         """加载 reranker 模型与 tokenizer 到 CPU。
 
         为什么默认 bge-reranker-base（而不是 large）：
@@ -79,11 +79,12 @@ class Reranker:
         from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
         # tokenizer：把文本切成模型能吃的 token id 序列。bge-reranker 用的是类 BERT 的 tokenizer。
-        self.tokenizer = AutoTokenizer.from_pretrained(model_name)
+        self.tokenizer = AutoTokenizer.from_pretrained(model_name, cache_dir=cache_dir)
         # 加载模型：bge-reranker 本质是一个 num_labels=1 的 SequenceClassification 模型，
         # 对每个 (query, doc) 输出一个标量 logit = 该 pair 的相关性得分（未归一化）。
         self.model = AutoModelForSequenceClassification.from_pretrained(
             model_name,
+            cache_dir=cache_dir,
             torch_dtype=torch.float32,  # CPU 上用 float32 最稳（fp16 在 CPU 上支持差且慢）
             device_map="cpu",           # 强制放 CPU，避免在没有 GPU 的机器上报错
         )

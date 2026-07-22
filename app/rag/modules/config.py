@@ -48,6 +48,9 @@ class RAGConfig:
     # Cache
     cache_max_entries: int = int(_env("RAG_CACHE_MAX_ENTRIES", "512"))
     cache_ttl_seconds: int = int(_env("RAG_CACHE_TTL_SECONDS", "1800"))
+    cache_dir: str = _env("RAG_CACHE_DIR", str(Path(__file__).resolve().parent.parent.parent.parent / "data" / "cache"))
+    model_cache_dir: str = _env("RAG_MODEL_CACHE_DIR", str(Path(__file__).resolve().parent.parent.parent.parent / "data" / "model_cache"))
+    disk_cache_size_mb: int = int(_env("RAG_DISK_CACHE_SIZE_MB", "512"))
 
     # LLM
     llm_provider: str = _env("LLM_PROVIDER", "zhipu")
