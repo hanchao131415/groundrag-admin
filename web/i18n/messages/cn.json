@@ -26,6 +26,13 @@
       "label_more": "更多"
     },
     "rag": {
+      "readiness": {
+        "fully_ready": "RAG 完全就绪",
+        "available_stale": "服务可用，索引待更新",
+        "index_missing": "尚未构建索引",
+        "warming": "服务预热中",
+        "failed": "初始化或构建失败"
+      },
       "freshness": {
         "current_title": "索引已是最新",
         "current_detail": "最近构建时间：{indexedAt}",

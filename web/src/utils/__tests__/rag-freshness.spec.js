@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { freshnessAlert } from '../rag-freshness'
+import { freshnessAlert, ragReadiness } from '../rag-freshness'
 
 describe('RAG index freshness alert mapping', () => {
   it.each([
@@ -19,5 +19,22 @@ describe('RAG index freshness alert mapping', () => {
 
   it('falls back to the missing state for incomplete responses', () => {
     expect(freshnessAlert({}).titleKey).toBe('views.rag.freshness.missing_title')
+  })
+})
+
+describe('RAG readiness presentation', () => {
+  it('is fully ready only with a current loaded index', () => {
+    expect(
+      ragReadiness({ ready: true, index_loaded: true, index_freshness: 'current' }).state
+    ).toBe('fully_ready')
+  })
+
+  it.each([
+    [{ ready: true, index_loaded: true, index_freshness: 'stale' }, 'available_stale'],
+    [{ ready: false, index_loaded: false, index_freshness: 'missing' }, 'index_missing'],
+    [{ ready: false, index_loaded: false, index_freshness: 'building' }, 'warming'],
+    [{ ready: false, index_loaded: false, index_freshness: 'failed' }, 'failed'],
+  ])('maps incomplete status to an honest state', (status, state) => {
+    expect(ragReadiness(status).state).toBe(state)
   })
 })

@@ -26,6 +26,13 @@
       "label_more": "More"
     },
     "rag": {
+      "readiness": {
+        "fully_ready": "RAG fully ready",
+        "available_stale": "Service available, index update required",
+        "index_missing": "Index has not been built",
+        "warming": "Service warming up",
+        "failed": "Initialization or build failed"
+      },
       "freshness": {
         "current_title": "Index is up to date",
         "current_detail": "Last built: {indexedAt}",

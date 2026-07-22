@@ -15,3 +15,22 @@ export function freshnessAlert(status = {}) {
     detailKey: `views.rag.freshness.${item.detailKey}`,
   }
 }
+
+export function ragReadiness(status = {}) {
+  let state = 'warming'
+  let type = 'info'
+  if (status.index_freshness === 'failed' || status.errors?.length) {
+    state = 'failed'
+    type = 'error'
+  } else if (status.index_freshness === 'missing') {
+    state = 'index_missing'
+    type = 'warning'
+  } else if (status.ready && status.index_loaded && status.index_freshness === 'current') {
+    state = 'fully_ready'
+    type = 'success'
+  } else if (status.ready && status.index_loaded) {
+    state = 'available_stale'
+    type = 'warning'
+  }
+  return { state, type, labelKey: `views.rag.readiness.${state}` }
+}
