@@ -111,7 +111,7 @@ class IndexConstructionModule:
         
         logger.info("嵌入模型初始化完成")
     
-    def build_vector_index(self, chunks: List[Document]) -> FAISS:
+    def build_vector_index(self, chunks: List[Document], *, assign: bool = True) -> FAISS:
         """
         构建向量索引（内积 IP = cosine，归一化向量下等价）
 
@@ -167,9 +167,10 @@ class IndexConstructionModule:
         # 这是整个两步法的关键一步——用 IP 内核替换 L2 内核，外层包装（docstore 等）原样保留。
         store.index = new_index
 
-        self.vectorstore = store
+        if assign:
+            self.vectorstore = store
         logger.info(f"向量索引构建完成(IP/cosine)，包含 {len(chunks)} 个向量")
-        return self.vectorstore
+        return store
     
     def add_documents(self, new_chunks: List[Document]):
         """
@@ -289,7 +290,7 @@ class IndexConstructionModule:
         self.vectorstore = self.vectorstore or existing
         return self.vectorstore, has_changes
 
-    def save_index(self):
+    def save_index(self, target_dir: str | Path | None = None, vectorstore=None):
         """
         保存向量索引到配置的路径（self.index_save_path）。
 
@@ -298,13 +299,15 @@ class IndexConstructionModule:
           - index.pkl：pickle 序列化的 docstore（id→Document 映射）和元数据
         下次 load_index 直接读这两个文件即可还原整个索引。
         """
-        if not self.vectorstore:
+        store = vectorstore or self.vectorstore
+        if not store:
             raise ValueError("请先构建向量索引")
 
         # 确保保存目录存在（parents=True 递归创建，exist_ok=True 已存在不报错）
-        Path(self.index_save_path).mkdir(parents=True, exist_ok=True)
+        save_path = Path(target_dir or self.index_save_path)
+        save_path.mkdir(parents=True, exist_ok=True)
 
-        self.vectorstore.save_local(self.index_save_path)
+        store.save_local(str(save_path))
         logger.info(f"向量索引已保存到: {self.index_save_path}")
     
     def load_index(self):

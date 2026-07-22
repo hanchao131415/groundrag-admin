@@ -20,4 +20,9 @@ async def rag_status():
         "index_path": status.index_path,
         "department_count": status.department_count,
         "errors": status.errors,
+        "index_version": status.index_version,
+        "build_state": status.build_state,
+        "build_stage": status.build_stage,
+        "last_success_at": status.last_success_at,
+        "last_error": status.last_error,
     })

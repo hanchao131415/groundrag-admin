@@ -300,6 +300,116 @@ def _mmr_core(docs: List[Document], lam: float, sim_threshold: float) -> List[Do
     return [docs[i] for i in selected]
 
 
+# ============================================================================
+# RetrievalCandidate — immutable per-request scoring container (Task 5)
+# ============================================================================
+
+
+from dataclasses import dataclass as _dc  # noqa: E402
+
+
+@_dc(frozen=True)
+class RetrievalCandidate:
+    """Immutable candidate produced during retrieval — scores are stored here,
+    NOT written back to shared ``Document.metadata``."""
+
+    document: Document
+    vector_score: float | None = None
+    rrf_score: float = 0.0
+    rerank_score: float | None = None
+
+
+def finalize_candidates(
+    query: str,
+    vector_candidates: list[RetrievalCandidate],
+    bm25_candidates: list[RetrievalCandidate],
+    *,
+    reranker: Any | None = None,
+    top_k: int = 3,
+    threshold: float = 0.3,
+    rrf_k: int = 60,
+) -> list[RetrievalCandidate]:
+    """Unified post-processing: RRF fusion -> MMR dedup -> rerank -> threshold + top-k."""
+    fused = _rrf_fuse_candidates(vector_candidates, bm25_candidates, k=rrf_k)
+    diverse = _mmr_deduplicate_candidates(fused, query, top_k * 2)
+    if reranker is not None:
+        try:
+            ranked = _rerank_candidates(query, diverse, reranker)
+        except Exception:
+            ranked = diverse
+    else:
+        ranked = diverse
+    return _apply_threshold_candidates(ranked, threshold)[:top_k]
+
+
+def _rrf_fuse_candidates(
+    vector_candidates: list[RetrievalCandidate],
+    bm25_candidates: list[RetrievalCandidate],
+    k: int = 60,
+) -> list[RetrievalCandidate]:
+    seen: dict[str, RetrievalCandidate] = {}
+    for rank, c in enumerate(vector_candidates):
+        doc_id = _doc_key(c.document)
+        rrf = 1.0 / (k + rank + 1)
+        seen[doc_id] = RetrievalCandidate(document=c.document, vector_score=c.vector_score, rrf_score=rrf)
+    for rank, c in enumerate(bm25_candidates):
+        doc_id = _doc_key(c.document)
+        rrf = 1.0 / (k + rank + 1)
+        if doc_id in seen:
+            merged = seen[doc_id]
+            seen[doc_id] = RetrievalCandidate(
+                document=merged.document, vector_score=merged.vector_score,
+                rrf_score=merged.rrf_score + rrf,
+            )
+        else:
+            seen[doc_id] = RetrievalCandidate(document=c.document, vector_score=c.vector_score, rrf_score=rrf)
+    return sorted(seen.values(), key=lambda c: c.rrf_score, reverse=True)
+
+
+def _mmr_deduplicate_candidates(
+    candidates: list[RetrievalCandidate], query: str, top_n: int,
+) -> list[RetrievalCandidate]:
+    seen: set[str] = set()
+    result: list[RetrievalCandidate] = []
+    for c in candidates:
+        src = c.document.metadata.get("source", "")
+        if src not in seen:
+            seen.add(src)
+            result.append(c)
+        if len(result) >= top_n:
+            break
+    return result
+
+
+def _rerank_candidates(
+    query: str, candidates: list[RetrievalCandidate], reranker: Any,
+) -> list[RetrievalCandidate]:
+    docs = [c.document for c in candidates]
+    scores = reranker.compute_score(query, docs)
+    return [
+        RetrievalCandidate(document=c.document, vector_score=c.vector_score,
+                           rrf_score=c.rrf_score, rerank_score=float(s))
+        for c, s in zip(candidates, scores)
+    ]
+
+
+def _apply_threshold_candidates(
+    candidates: list[RetrievalCandidate], threshold: float,
+) -> list[RetrievalCandidate]:
+    result: list[RetrievalCandidate] = []
+    for c in candidates:
+        best = c.rerank_score if c.rerank_score is not None else (c.vector_score or 0.0)
+        if best >= threshold:
+            result.append(c)
+    return result
+
+
+def _doc_key(doc: Document) -> str:
+    src = doc.metadata.get("source", "")
+    idx = doc.metadata.get("chunk_index", "")
+    return f"{src}#{idx}"
+
+
 class RetrievalOptimizationModule:
     """
     检索优化模块 - 整个 RAG 的检索核心。
@@ -537,7 +647,53 @@ class RetrievalOptimizationModule:
             final = candidates[:top_k]
             logger.info(f"  [无rerank] 返回: {[d.metadata.get('source','?') for d in final]}")
             return final
-    
+
+    def _hybrid_search_candidates(
+        self, query: str, top_k: int = 3,
+        score_threshold: float | None = None,
+        rerank_threshold: float | None = None,
+    ) -> list[RetrievalCandidate]:
+        """Candidate-based hybrid search — scores live on RetrievalCandidate, NOT on Document.metadata.
+
+        Same pipeline as hybrid_search() but avoids mutating shared Document objects,
+        preventing cross-query score pollution.
+        """
+        if score_threshold is None:
+            score_threshold = self.vector_score_threshold
+        if rerank_threshold is None:
+            rerank_threshold = self.rerank_threshold
+
+        # Phase 1: dual recall
+        raw = self.vectorstore.similarity_search_with_score(query, k=self.vector_search_k)
+        vector_candidates = [
+            RetrievalCandidate(document=doc, vector_score=round(float(sim), 4))
+            for doc, sim in raw
+        ]
+        vector_candidates = [c for c in vector_candidates
+                             if (c.vector_score or 0.0) >= score_threshold]
+
+        bm25_docs = self.bm25_retriever.invoke(query)
+        bm25_candidates = [RetrievalCandidate(document=d) for d in bm25_docs]
+
+        if not vector_candidates:
+            return []
+
+        # Phase 2: RRF fusion
+        fused = _rrf_fuse_candidates(vector_candidates, bm25_candidates, k=self.rrf_k)
+
+        # Phase 2.5: MMR dedup
+        diverse = _mmr_deduplicate_candidates(fused, query, top_k * 3)
+
+        # Phase 3: rerank
+        if self.reranker:
+            try:
+                ranked = _rerank_candidates(query, diverse, self.reranker)
+            except Exception:
+                ranked = diverse
+            return _apply_threshold_candidates(ranked, rerank_threshold)[:top_k]
+
+        return diverse[:top_k]
+
     def metadata_filtered_search(self, query: str, filters: Dict[str, Any], top_k: int = 5) -> List[Document]:
         """
         带元数据过滤的检索（"先过滤后检索"模式）。
@@ -667,6 +823,59 @@ class RetrievalOptimizationModule:
         logger.info(f"  [RBAC子索引] allowed={allowed_depts} 向量{len(vector_docs)}+BM25{len(bm25_docs)} "
                     f"→ RRF{len(candidates)} → 返回{len(final)}")
         return final
+
+    def _rbac_subindex_search_candidates(
+        self, query: str, allowed_depts: list[str], top_k: int = 3,
+    ) -> list[RetrievalCandidate]:
+        """Candidate-based RBAC subindex search — no metadata mutation."""
+        allowed = set(allowed_depts)
+
+        # Vector side: union department subindexes, global cosine sort
+        collected: list[RetrievalCandidate] = []
+        for dept in allowed_depts:
+            sub = (self.dept_indexes or {}).get(dept)
+            if sub is None:
+                continue
+            for doc, sim in sub.similarity_search_with_score(query, k=self.vector_search_k):
+                collected.append(RetrievalCandidate(
+                    document=doc, vector_score=round(float(sim), 4)))
+        collected.sort(key=lambda c: c.vector_score or 0.0, reverse=True)
+        vector_candidates = collected[:self.vector_search_k]
+        vector_candidates = [c for c in vector_candidates
+                             if (c.vector_score or 0.0) >= self.vector_score_threshold]
+
+        if not vector_candidates:
+            return []
+
+        # BM25 side: rebuild on allowed subset
+        allowed_chunks = [d for d in self.chunks if d.metadata.get("department") in allowed]
+        if allowed_chunks:
+            tmp_bm25 = BM25Retriever.from_documents(
+                allowed_chunks, k=self.bm25_search_k, preprocess_func=chinese_tokenizer)
+            bm25_docs = tmp_bm25.invoke(query)
+        else:
+            bm25_docs = []
+        bm25_candidates = [RetrievalCandidate(document=d) for d in bm25_docs]
+
+        # Tail: RRF → MMR → top-k
+        fused = _rrf_fuse_candidates(vector_candidates, bm25_candidates, k=self.rrf_k)
+        diverse = _mmr_deduplicate_candidates(fused, query, top_k * 2)
+        return diverse[:top_k]
+
+    def permission_aware_search_candidates(
+        self, query: str, user_departments: list[str], top_k: int = 3,
+    ) -> list[RetrievalCandidate]:
+        """Candidate-based RBAC retrieval — same dispatch logic, no metadata mutation."""
+        if "*" in user_departments:
+            return self._hybrid_search_candidates(query, top_k)
+
+        allowed = list(set(user_departments + ["公共"]))
+        if self.dept_indexes is not None:
+            return self._rbac_subindex_search_candidates(query, allowed, top_k)
+
+        # Fallback: metadata-filtered path — still uses the old method (less common)
+        docs = self.metadata_filtered_search(query, {"department": allowed}, top_k)
+        return [RetrievalCandidate(document=d) for d in docs]
 
     def permission_aware_search(self, query: str, user_departments: List[str], top_k: int = 3) -> List[Document]:
         """

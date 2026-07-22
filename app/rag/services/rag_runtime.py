@@ -22,6 +22,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import os
+import shutil
+import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, AsyncIterator, Dict, List, Optional, Sequence
@@ -43,6 +46,18 @@ logger = logging.getLogger(__name__)
 
 
 @dataclass
+class BuildStatus:
+    """Track the state of an in-progress or completed index build."""
+
+    state: str = "idle"  # idle | building | succeeded | failed
+    build_id: str = ""
+    stage: str = ""
+    started_at: str = ""
+    last_success_at: str = ""
+    last_error: str = ""
+
+
+@dataclass
 class RAGStatus:
     """Snapshot of RAG subsystem health."""
 
@@ -53,6 +68,12 @@ class RAGStatus:
     index_path: Optional[str] = None
     errors: List[str] = field(default_factory=list)
     department_count: int = 0
+    # Versioned index
+    index_version: str = ""
+    build_state: str = "idle"
+    build_stage: str = ""
+    last_success_at: str = ""
+    last_error: str = ""
 
 
 class RAGRuntime:
@@ -75,6 +96,15 @@ class RAGRuntime:
         self._cache: Optional[CacheService] = None
         self._tracer: Optional[Tracer] = None
         self._errors: List[str] = []
+        from app.rag.services.execution import RAGExecution
+
+        self._execution = RAGExecution(
+            query_workers=self._config.query_workers,
+            query_limit=self._config.query_concurrency,
+            acquire_timeout=self._config.query_acquire_timeout,
+        )
+        self._build_status = BuildStatus()
+        self._snapshot: Any = None
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -178,8 +208,6 @@ class RAGRuntime:
             logger.info("Reranker not available, retrieval will skip rerank step")
             self._reranker = None
 
-        from app.rag.modules.retrieval_optimization import RetrievalOptimizationModule
-
         chunks = self._data_prep.chunks if self._data_prep else []
         dept_indexes = {}
         if self._index.vectorstore is not None:
@@ -188,14 +216,47 @@ class RAGRuntime:
             except Exception as exc:
                 logger.warning("Department indexes unavailable: %s", exc)
 
-        self._retrieval = RetrievalOptimizationModule(
-            vectorstore=self._index.vectorstore,
+        self._retrieval = self._create_retrieval(
+            self._index.vectorstore, chunks, dept_indexes, self._config.index_save_path
+        )
+        self._snapshot = self._make_snapshot(self._build_status.build_id or "legacy")
+
+    def _create_retrieval(self, vectorstore, chunks, dept_indexes, index_save_dir):
+        """Create an isolated retrieval graph for one index version."""
+        from app.rag.modules.retrieval_optimization import RetrievalOptimizationModule
+
+        return RetrievalOptimizationModule(
+            vectorstore=vectorstore,
             chunks=chunks,
             reranker=self._reranker,
             config=self._config,
             dept_indexes=dept_indexes,
-            index_save_dir=self._config.index_save_path,
+            index_save_dir=index_save_dir,
         )
+
+    def _make_snapshot(self, version: str):
+        """Freeze the currently initialized retrieval graph into one query snapshot."""
+        from app.rag.services.snapshot import RAGSnapshot
+
+        retrieval = self._retrieval
+        return RAGSnapshot(
+            version=version,
+            manifest=None,
+            vectorstore=self._index.vectorstore if self._index else None,
+            bm25_retriever=getattr(retrieval, "bm25_retriever", None),
+            department_vectorstores=getattr(retrieval, "dept_indexes", {}) or {},
+            department_bm25=getattr(retrieval, "department_bm25", {}) or {},
+            chunks=tuple(self._data_prep.chunks if self._data_prep else ()),
+            reranker=self._reranker,
+            retrieval=retrieval,
+        )
+
+    def capture_snapshot(self):
+        """Capture the immutable reference used for the entire query."""
+        snapshot = self._snapshot
+        if snapshot is None:
+            raise RuntimeError("RAG runtime is not ready")
+        return snapshot
 
     def _init_generation(self) -> None:
         from app.rag.modules.generation_integration import GenerationIntegrationModule
@@ -213,9 +274,12 @@ class RAGRuntime:
         self._tracer = Tracer()
 
     def _init_cache(self) -> None:
-        from app.rag.modules.cache_service import CacheService
-        embeddings = self._index.embeddings if self._index else None
-        self._cache = CacheService(embeddings=embeddings)
+        from app.rag.services.cache_backend import LocalBoundedCache
+
+        self._cache = LocalBoundedCache(
+            max_entries=self._config.cache_max_entries,
+            ttl_seconds=self._config.cache_ttl_seconds,
+        )
 
     # ------------------------------------------------------------------
     # Readiness
@@ -236,6 +300,7 @@ class RAGRuntime:
         if self._retrieval is not None and self._retrieval.dept_indexes:
             dept_count = len(self._retrieval.dept_indexes)
 
+        bs = self._build_status
         return RAGStatus(
             ready=self.is_ready,
             embedding_model=self._config.embedding_model,
@@ -244,6 +309,11 @@ class RAGRuntime:
             index_path=self._config.index_save_path,
             errors=list(self._errors),
             department_count=dept_count,
+            index_version=bs.build_id if bs.state in ("succeeded", "building") else "",
+            build_state=bs.state,
+            build_stage=bs.stage,
+            last_success_at=bs.last_success_at,
+            last_error=bs.last_error,
         )
 
     # ------------------------------------------------------------------
@@ -268,24 +338,42 @@ class RAGRuntime:
 
         # 注意:这里的 department_ids 实际是部门名字符串列表(引擎用名字而非 ID)。
         # 超管传 None 表示全库检索;普通用户传 ["IT部","公共"] 等。
-        if department_ids is not None and self._retrieval is not None:
-            results = self._retrieval.permission_aware_search(
-                query, user_departments=list(department_ids), top_k=k
-            )
-        elif self._retrieval is not None:
-            results = self._retrieval.hybrid_search(query, top_k=k)
-        else:
-            results = []
+        dept_list = list(department_ids) if department_ids is not None else None
+        snapshot = self.capture_snapshot()
+        candidates = await self._execution.run_query(
+            self._retrieve_sync, snapshot, query, dept_list, k
+        )
 
         return [
             {
-                "content": doc.page_content,
-                "source": doc.metadata.get("source", ""),
-                "score": doc.metadata.get("score", None),
-                "department": doc.metadata.get("department", ""),
+                "content": c.document.page_content,
+                "source": c.document.metadata.get("source", ""),
+                "score": c.rerank_score or c.vector_score,
+                "department": c.document.metadata.get("department", ""),
             }
-            for doc in results
+            for c in candidates
         ]
+
+    def _retrieve_sync(
+        self,
+        snapshot: Any,
+        query: str,
+        department_ids: Optional[List[str]],
+        top_k: int,
+    ) -> list:
+        """Pure sync retrieval — runs inside the query executor thread pool.
+
+        Uses candidate-based methods so scores live on RetrievalCandidate,
+        not on shared Document.metadata.
+        """
+        retrieval = snapshot.retrieval
+        if department_ids is not None and retrieval is not None:
+            return retrieval.permission_aware_search_candidates(
+                query, user_departments=department_ids, top_k=top_k
+            )
+        if retrieval is not None:
+            return retrieval._hybrid_search_candidates(query, top_k=top_k)
+        return []
 
     # ------------------------------------------------------------------
     # Generation
@@ -296,6 +384,7 @@ class RAGRuntime:
         question: str,
         *,
         department_ids: Optional[Sequence[int]] = None,
+        user_id: int = 0,
         user: str = "",
     ) -> Dict[str, Any]:
         """Full RAG pipeline: retrieve context + generate answer.
@@ -330,7 +419,7 @@ class RAGRuntime:
             # Write compact summary to database
             await self._write_query_log(
                 trace_id=trace["trace_id"] if trace else "",
-                question=question, user=user, docs=docs,
+                question=question, user_id=user_id, user=user, docs=docs,
                 trace=trace or {}, status=RAGQueryStatus.SUCCEEDED,
             )
         except Exception as exc:
@@ -339,7 +428,7 @@ class RAGRuntime:
             # Write failure summary to database
             await self._write_query_log(
                 trace_id=trace["trace_id"] if trace else "",
-                question=question, user=user, docs=[],
+                question=question, user_id=user_id, user=user, docs=[],
                 trace=trace or {}, status=RAGQueryStatus.FAILED,
             )
             raise
@@ -358,6 +447,7 @@ class RAGRuntime:
         question: str,
         *,
         department_ids: Optional[Sequence[int]] = None,
+        user_id: int = 0,
         user: str = "",
     ) -> AsyncIterator[Dict[str, Any]]:
         """流式 RAG 管线,以事件流形式产出(供 SSE 端点消费)。
@@ -418,39 +508,54 @@ class RAGRuntime:
 
             # ---- 阶段 2:流式生成 ----
             # generate_answer_stream_with_usage 是同步生成器,放线程里跑,
-            # 用 asyncio.Queue 把每个 (text, usage) 桥接到当前事件循环。
+            # 用有界 asyncio.Queue + threading.Event 桥接到事件循环,
+            # 实现背压和取消传播。
             context_docs = [
                 LCDocument(page_content=d["content"], metadata={"source": d["source"]})
                 for d in docs
             ]
             t0 = time_it()
-            q: asyncio.Queue = asyncio.Queue()
+            q: asyncio.Queue = asyncio.Queue(maxsize=self._config.sse_queue_size)
+            loop = asyncio.get_running_loop()
+            cancel_evt = threading.Event()
 
             def _run_sync_stream():
                 try:
                     for text, u in self._generation.generate_answer_stream_with_usage(question, context_docs):
-                        asyncio.run_coroutine_threadsafe(q.put(("data", text, u)), self._loop)
+                        if cancel_evt.is_set():
+                            break
+                        fut = asyncio.run_coroutine_threadsafe(q.put(("data", text, u)), loop)
+                        fut.result()  # block producer if queue is full (backpressure)
+                        if cancel_evt.is_set():
+                            break
                 except Exception as exc:  # noqa: BLE001 - 透传到主协程
-                    asyncio.run_coroutine_threadsafe(q.put(("error", str(exc), None)), self._loop)
+                    asyncio.run_coroutine_threadsafe(q.put(("error", str(exc), None)), loop)
                 finally:
-                    asyncio.run_coroutine_threadsafe(q.put(("end", None, None)), self._loop)
+                    asyncio.run_coroutine_threadsafe(q.put(("end", None, None)), loop)
 
-            self._loop = asyncio.get_running_loop()
-            task = self._loop.run_in_executor(None, _run_sync_stream)
+            executor_future = loop.run_in_executor(None, _run_sync_stream)
 
-            while True:
-                kind, text, u = await q.get()
-                if kind == "end":
-                    break
-                if kind == "error":
-                    raise RuntimeError(text)
-                if text:
-                    full_answer.append(text)
-                    yield {"type": "token", "text": text}
-                if u is not None:
-                    usage = u
+            try:
+                while True:
+                    kind, text, u = await q.get()
+                    if kind == "end":
+                        break
+                    if kind == "error":
+                        raise RuntimeError(text)
+                    if text:
+                        full_answer.append(text)
+                        yield {"type": "token", "text": text}
+                    if u is not None:
+                        usage = u
+            finally:
+                # 客户端断开或异常时,通知生产者停止投递
+                cancel_evt.set()
+                # 等待 executor future 收尾(不能中断的 SDK 调用允许收尾)
+                try:
+                    await asyncio.wrap_future(executor_future)
+                except Exception:
+                    pass
 
-            await task  # 确保 executor 任务收尾
             t_generate = elapsed_ms(t0)
 
             answer = "".join(full_answer)
@@ -464,7 +569,7 @@ class RAGRuntime:
                 self._tracer.finish(trace, "", status="error", error=str(exc)[:500], provider=self._config.llm_provider)
             await self._write_query_log(
                 trace_id=trace["trace_id"] if trace else "",
-                question=question, user=user, docs=[],
+                question=question, user_id=user_id, user=user, docs=[],
                 trace=trace or {}, status=RAGQueryStatus.FAILED,
             )
             yield {"type": "error", "detail": str(exc)[:500]}
@@ -473,7 +578,7 @@ class RAGRuntime:
         # ---- 阶段 3:写日志 + done ----
         await self._write_query_log(
             trace_id=trace["trace_id"] if trace else "",
-            question=question, user=user, docs=docs,
+            question=question, user_id=user_id, user=user, docs=docs,
             trace=trace or {}, status=status,
         )
         yield {
@@ -487,34 +592,52 @@ class RAGRuntime:
         if self._generation is None:
             return ""
         context = "\n\n".join(d["content"] for d in docs)
-        result = self._generation.generate_answer(question=question, context=context)
-        return str(result)
+        return await self._execution.run_query(
+            self._generate_sync, question, context
+        )
+
+    def _generate_sync(self, question: str, context: str) -> str:
+        """Pure sync generation — runs inside the query executor thread pool."""
+        if self._generation is None:
+            return ""
+        return str(self._generation.generate_answer(question=question, context=context))
 
     # ------------------------------------------------------------------
     # Cache
     # ------------------------------------------------------------------
 
-    def cache_lookup(self, question: str, department_ids: Optional[Sequence[int]] = None) -> Optional[str]:
-        """查缓存,命中返回答案字符串,未命中返回 None。
-
-        对接 CacheService.get(返回 {"answer":...} dict),这里取 answer 字段。
-        部门签名由 CacheService 内部按 departments 计算(权限隔离),无需在此算。
-        """
+    async def cache_lookup(self, question: str, department_ids: Optional[Sequence[str]] = None) -> Optional[str]:
+        """Async cache lookup with permission- and version-isolated key."""
         if self._cache is None:
             return None
-        hit = self._cache.get(question, departments=list(department_ids) if department_ids else None)
-        return hit["answer"] if hit else None
+        from app.rag.services.cache_backend import CacheKey
 
-    def cache_store(
+        key = CacheKey(
+            query=question,
+            permission_signature=_department_signature(department_ids),
+            index_version=self._build_status.build_id or "legacy",
+            generation_config_hash=_compute_config_hash(self._config),
+        )
+        return await self._cache.get(key, question)
+
+    async def cache_store(
         self,
         question: str,
         answer: str,
-        department_ids: Optional[Sequence[int]] = None,
+        department_ids: Optional[Sequence[str]] = None,
     ) -> None:
-        """存缓存。部门签名由 CacheService 内部按 departments 计算。"""
+        """Async cache store with permission- and version-isolated key."""
         if self._cache is None:
             return
-        self._cache.put(question, answer, departments=list(department_ids) if department_ids else None)
+        from app.rag.services.cache_backend import CacheKey
+
+        key = CacheKey(
+            query=question,
+            permission_signature=_department_signature(department_ids),
+            index_version=self._build_status.build_id or "legacy",
+            generation_config_hash=_compute_config_hash(self._config),
+        )
+        await self._cache.put(key, question, answer)
 
     # ------------------------------------------------------------------
     # Index management
@@ -523,27 +646,123 @@ class RAGRuntime:
     async def build_index(self, force: bool = False) -> Dict[str, Any]:
         """Build or rebuild the FAISS index from source documents.
 
-        Returns index build statistics.
+        Acquires the single-writer build lock, builds in a temporary
+        directory, atomically publishes via version directory + CURRENT
+        pointer, and swaps the runtime snapshot on success.
         """
+        import uuid
+        from pathlib import Path
+
+        from app.rag.services.index_manifest import IndexManifest
+
         if self._data_prep is None:
             raise RuntimeError("Data preparation module is not available")
         if self._index is None:
             raise RuntimeError("Index module is not available")
 
-        self._data_prep.load_documents()
-        chunks = self._data_prep.chunk_documents()
+        build_id = uuid.uuid4().hex[:12]
+        index_root = Path(self._config.index_save_path)
+        versions_dir = index_root / "versions"
+        tmp_dir = index_root / f".build-{build_id}"
 
-        if force or self._index.vectorstore is None:
-            self._index.build_vector_index(chunks)
-        else:
-            self._index.build_incremental(chunks)
+        async with await self._execution.try_build():
+            self._build_status = BuildStatus(
+                state="building", build_id=build_id, stage="loading",
+                started_at=datetime.now(UTC).isoformat(),
+            )
+            try:
+                # Stage: load + chunk
+                self._build_status.stage = "chunking"
+                self._data_prep.load_documents()
+                chunks = self._data_prep.chunk_documents()
 
-        self._index.save_index()
-        stats = self._data_prep.get_statistics()
-        self._init_retrieval()
+                # Stage: build index
+                self._build_status.stage = "embedding"
+                tmp_dir.mkdir(parents=True, exist_ok=True)
+
+                # IndexFlatIP cannot delete individual vectors safely, so each
+                # published version is built from the complete corpus.
+                new_vectorstore = self._index.build_vector_index(chunks, assign=False)
+                self._index.save_index(tmp_dir, new_vectorstore)
+
+                # Stage: build department indexes
+                self._build_status.stage = "dept_index"
+                dept_indexes = self._index.build_department_indexes(new_vectorstore)
+                new_retrieval = self._create_retrieval(new_vectorstore, chunks, dept_indexes, str(tmp_dir))
+
+                # Stage: write manifest + publish
+                self._build_status.stage = "publishing"
+                stats = self._data_prep.get_statistics()
+                artifact_paths = list(tmp_dir.glob("*"))
+                corpus_hash = _compute_corpus_hash(chunks)
+                config_hash = _compute_config_hash(self._config)
+
+                manifest = IndexManifest.create(
+                    build_id=build_id,
+                    artifacts=artifact_paths,
+                    corpus_hash=corpus_hash,
+                    config_hash=config_hash,
+                    embedding_model=self._config.embedding_model,
+                    vector_dimension=self._index.embeddings.client.get_sentence_embedding_dimension()
+                        if hasattr(self._index, "embeddings") and self._index.embeddings else 0,
+                    document_count=stats.get("total_documents", 0),
+                    chunk_count=len(chunks),
+                    departments=dict(stats.get("departments", {})),
+                )
+                manifest.write(tmp_dir)
+
+                # Validate manifest before publishing
+                IndexManifest.load_and_validate(tmp_dir)
+
+                from app.rag.services.snapshot import RAGSnapshot
+
+                new_snapshot = RAGSnapshot(
+                    version=build_id,
+                    manifest=manifest,
+                    vectorstore=new_vectorstore,
+                    bm25_retriever=getattr(new_retrieval, "bm25_retriever", None),
+                    department_vectorstores=dept_indexes,
+                    department_bm25=getattr(new_retrieval, "department_bm25", {}) or {},
+                    chunks=tuple(chunks),
+                    reranker=self._reranker,
+                    retrieval=new_retrieval,
+                )
+
+                # Atomic publish: rename tmp → versions/<build_id>
+                versions_dir.mkdir(parents=True, exist_ok=True)
+                target_dir = versions_dir / build_id
+                tmp_dir.rename(target_dir)
+
+                # Atomically update CURRENT pointer
+                current_tmp = index_root / ".CURRENT.tmp"
+                current_target = index_root / "CURRENT"
+                current_tmp.write_text(build_id, encoding="utf-8")
+                os.replace(current_tmp, current_target)
+
+                # One reference assignment publishes the complete query graph.
+                self._snapshot = new_snapshot
+                self._index.vectorstore = new_vectorstore
+                self._retrieval = new_retrieval
+
+                self._build_status = BuildStatus(
+                    state="succeeded", build_id=build_id,
+                    last_success_at=datetime.now(UTC).isoformat(),
+                )
+                logger.info("Build %s published successfully", build_id)
+
+            except Exception as exc:
+                self._build_status = BuildStatus(
+                    state="failed", build_id=build_id,
+                    last_error=_short_error(exc),
+                )
+                # Clean up temporary directory
+                if tmp_dir.exists():
+                    shutil.rmtree(tmp_dir, ignore_errors=True)
+                raise
 
         return {
-            "chunks": stats.get("total_chunks", 0),
+            "build_id": build_id,
+            "chunks": len(chunks),
             "documents": stats.get("total_documents", 0),
             "departments": stats.get("departments", {}),
             "avg_chunk_size": stats.get("avg_chunk_size", 0),
@@ -552,11 +771,16 @@ class RAGRuntime:
     def index_info(self) -> Dict[str, Any]:
         if self._index is None:
             return {"loaded": False}
+        bs = self._build_status
         return {
             "loaded": self._index.vectorstore is not None,
             "path": self._config.index_save_path,
             "embedding_model": self._config.embedding_model,
             "chunk_count": len(self._data_prep.chunks) if self._data_prep else 0,
+            "index_version": bs.build_id if bs.state == "succeeded" else "",
+            "build_state": bs.state,
+            "last_success_at": bs.last_success_at,
+            "last_error": bs.last_error,
         }
 
     @staticmethod
@@ -564,6 +788,7 @@ class RAGRuntime:
         *,
         trace_id: str,
         question: str,
+        user_id: int,
         user: str,
         docs: List[Dict[str, Any]],
         trace: Dict[str, Any],
@@ -588,8 +813,9 @@ class RAGRuntime:
                    (user_id, trace_id, question_hash, question_summary, duration_ms,
                     input_tokens, output_tokens, estimated_cost, source_hit_count,
                     status, detail_json, created_at)
-                   VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                [trace_id,
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                [user_id,
+                 trace_id,
                  hashlib.md5(question.encode()).hexdigest()[:16],
                  question[:256],
                  trace.get("total_ms", 0),
@@ -609,9 +835,7 @@ class RAGRuntime:
 def _log(fmt: str, *args, level: str = "info") -> None:
     """Output to both stdout and logger for visibility in background tasks."""
     msg = fmt % args if args else fmt
-    # Print for terminal visibility (background tasks often bypass logger handlers)
-    prefix = "RAG  " if level == "info" else "RAG⚠ "
-    print(f"{prefix}{msg}", flush=True)
+    # Logger is the single output path for background lifecycle messages.
     # Also write to logger for file persistence
     log_func = logger.warning if level == "warning" else logger.info
     log_func(msg)
@@ -630,6 +854,21 @@ def _department_signature(department_ids: Optional[Sequence[int]]) -> str:
     if not department_ids:
         return "all"
     return ",".join(str(d) for d in sorted(department_ids))
+
+
+def _compute_corpus_hash(chunks: list) -> str:
+    """Stable corpus fingerprint from chunk content hashes."""
+    h = hashlib.sha256()
+    for c in sorted(chunks, key=lambda c: c.metadata.get("source", "") + str(c.metadata.get("chunk_index", 0))):
+        content_hash = c.metadata.get("content_hash") or hashlib.md5(c.page_content.encode()).hexdigest()
+        h.update(content_hash.encode())
+    return h.hexdigest()[:16]
+
+
+def _compute_config_hash(config: Any) -> str:
+    """Deterministic hash of chunk/embedding config for manifest."""
+    parts = f"{config.chunk_size}:{config.chunk_overlap}:{config.embedding_model}"
+    return hashlib.md5(parts.encode()).hexdigest()[:12]
 
 
 # Module-level singleton — initialized during app startup.

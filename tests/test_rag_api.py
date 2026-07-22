@@ -35,8 +35,6 @@ def build_rag_app(user: User, *, has_permission: bool = True) -> FastAPI:
 
 @pytest.mark.asyncio
 async def test_rag_status_is_public():
-    from app.rag.services.rag_runtime import rag_runtime
-
     app = FastAPI()
     register_exceptions(app)
     from app.rag.api.status import router as status_router
@@ -68,9 +66,8 @@ async def test_chat_requires_permission():
 
 
 def test_rag_api_routers_are_registered():
-    from app.rag.api import document_router, knowledge_router, search_router, status_router
+    from app.rag.api import document_router, search_router, status_router
     assert document_router is not None
-    assert knowledge_router is not None
     assert search_router is not None
     assert status_router is not None
 
@@ -89,7 +86,7 @@ def test_rag_endpoints_in_v1_router():
     for must in ("/base/access_token", "/user/list", "/dept/list"):
         assert must in paths, f"missing admin endpoint: {must}"
 
-    # RAG 关键端点(覆盖 search/chat/kb/documents/status/traces/stats/indexing)
+    # RAG 关键端点(覆盖 search/chat/documents/status/traces/stats/indexing)
     for must in (
         "/rag/search",
         "/rag/chat",

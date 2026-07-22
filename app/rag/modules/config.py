@@ -39,6 +39,16 @@ class RAGConfig:
     vector_score_threshold: float = float(_env("RAG_VECTOR_SCORE_THRESHOLD", "0.3"))
     rerank_threshold: float = float(_env("RAG_RERANK_THRESHOLD", "0.3"))
 
+    # Execution — bounded concurrency for sync ML work
+    query_workers: int = int(_env("RAG_QUERY_WORKERS", "2"))
+    query_concurrency: int = int(_env("RAG_QUERY_CONCURRENCY", "2"))
+    query_acquire_timeout: float = float(_env("RAG_QUERY_ACQUIRE_TIMEOUT", "2.0"))
+    sse_queue_size: int = int(_env("RAG_SSE_QUEUE_SIZE", "32"))
+
+    # Cache
+    cache_max_entries: int = int(_env("RAG_CACHE_MAX_ENTRIES", "512"))
+    cache_ttl_seconds: int = int(_env("RAG_CACHE_TTL_SECONDS", "1800"))
+
     # LLM
     llm_provider: str = _env("LLM_PROVIDER", "zhipu")
     llm_base_url: str = _env("LLM_BASE_URL", "https://open.bigmodel.cn/api/paas/v4/")
@@ -61,6 +71,12 @@ class RAGConfig:
             missing.append("LLM_API_KEY")
         if not Path(self.data_path).exists():
             missing.append(f"data_path does not exist: {self.data_path}")
+        if self.query_workers < 1:
+            missing.append("RAG_QUERY_WORKERS must be >= 1")
+        if self.query_concurrency < 1:
+            missing.append("RAG_QUERY_CONCURRENCY must be >= 1")
+        if self.query_acquire_timeout <= 0:
+            missing.append("RAG_QUERY_ACQUIRE_TIMEOUT must be > 0")
         return missing
 
 

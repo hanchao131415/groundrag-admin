@@ -10,14 +10,14 @@
 """
 
 from collections.abc import AsyncIterator
-from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional
+from datetime import datetime
+from typing import Any, Dict, Optional
 
 import pytest
 from fastapi import HTTPException
 from tortoise import Tortoise
 
-from app.models import Dept, KnowledgeBase, RAGEvalSample, RAGQueryLog, User, UserDepartment
+from app.models import Dept, RAGEvalSample, RAGQueryLog, User, UserDepartment
 from app.models.enums import RAGQueryStatus
 from app.rag.services.rag_runtime import rag_runtime
 from app.rag.services.search import SearchService
@@ -102,11 +102,11 @@ def _force_ready(monkeypatch, ready: bool = True) -> Dict[str, Any]:
             "trace_id": "trace-abc-123",
         }
 
-    def fake_cache_lookup(question, dept_ids):
+    async def fake_cache_lookup(question, dept_ids):
         calls["cache_lookup"].append({"question": question, "dept_ids": dept_ids})
         return None  # 默认未命中
 
-    def fake_cache_store(question, answer, dept_ids):
+    async def fake_cache_store(question, answer, dept_ids):
         calls["cache_store"].append({"question": question, "answer": answer, "dept_ids": dept_ids})
 
     monkeypatch.setattr(rag_runtime, "retrieve", fake_retrieve, raising=False)
@@ -191,8 +191,11 @@ async def test_chat_returns_cache_hit_short_circuits_pipeline(database, monkeypa
     """缓存命中时不调用 retrieve/ask,直接返回 trace_id=cache-hit。"""
     _force_ready(monkeypatch)
     # 覆盖 cache_lookup 让它命中
+    async def _fake_hit(q, d):
+        return "这是缓存里的旧答案"
+
     monkeypatch.setattr(
-        rag_runtime, "cache_lookup", lambda q, d: "这是缓存里的旧答案", raising=False
+        rag_runtime, "cache_lookup", _fake_hit, raising=False
     )
     user = await _make_user("root", superuser=True)
     res = await SearchService.chat(user, "重复问题")
@@ -230,6 +233,57 @@ async def test_chat_runtime_error_becomes_503(database, monkeypatch):
     assert "index corrupted" in exc.value.detail
 
 
+async def test_chat_busy_error_maps_to_503(database, monkeypatch):
+    """RAGBusyError → 503 RAG_QUERY_BUSY."""
+    from app.rag.services.execution import RAGBusyError
+
+    _force_ready(monkeypatch)
+
+    async def busy_ask(*a, **kw):
+        raise RAGBusyError("RAG_QUERY_BUSY")
+
+    monkeypatch.setattr(rag_runtime, "ask", busy_ask, raising=False)
+    user = await _make_user("root", superuser=True)
+    with pytest.raises(HTTPException) as exc:
+        await SearchService.chat(user, "q")
+    assert exc.value.status_code == 503
+    assert exc.value.detail == "RAG_QUERY_BUSY"
+
+
+async def test_chat_build_in_progress_maps_to_409(database, monkeypatch):
+    """RAGBuildInProgressError → 409 RAG_BUILD_IN_PROGRESS."""
+    from app.rag.services.execution import RAGBuildInProgressError
+
+    _force_ready(monkeypatch)
+
+    async def build_busy_ask(*a, **kw):
+        raise RAGBuildInProgressError("RAG_BUILD_IN_PROGRESS")
+
+    monkeypatch.setattr(rag_runtime, "ask", build_busy_ask, raising=False)
+    user = await _make_user("root", superuser=True)
+    with pytest.raises(HTTPException) as exc:
+        await SearchService.chat(user, "q")
+    assert exc.value.status_code == 409
+    assert exc.value.detail == "RAG_BUILD_IN_PROGRESS"
+
+
+async def test_search_busy_error_maps_to_503(database, monkeypatch):
+    """RAGBusyError in search → 503 RAG_QUERY_BUSY."""
+    from app.rag.services.execution import RAGBusyError
+
+    _set_ready(monkeypatch, True)
+
+    async def busy_retrieve(*a, **kw):
+        raise RAGBusyError("RAG_QUERY_BUSY")
+
+    monkeypatch.setattr(rag_runtime, "retrieve", busy_retrieve, raising=False)
+    user = await _make_user("root", superuser=True)
+    with pytest.raises(HTTPException) as exc:
+        await SearchService.search(user, "q")
+    assert exc.value.status_code == 503
+    assert exc.value.detail == "RAG_QUERY_BUSY"
+
+
 # ---------------------------------------------------------------------------
 # stats.dashboard
 # ---------------------------------------------------------------------------
@@ -246,20 +300,14 @@ async def _make_query_log(
     created_at: Optional[datetime] = None,
     detail_json: Optional[str] = None,
     user: Optional[User] = None,
-    kb: Optional[KnowledgeBase] = None,
 ) -> RAGQueryLog:
-    # RAGQueryLog 的 user/kb 是非空外键,lazy-create 共享实例(每个测试独立内存 DB)
+    # RAGQueryLog 的 user 是非空外键,lazy-create 共享实例(每个测试独立内存 DB)
     if user is None:
         user = await User.filter(username="loguser").first()
         if user is None:
             user = await User.create(username="loguser", email="log@example.com", password="h")
-    if kb is None:
-        kb = await KnowledgeBase.filter(name="test-kb").first()
-        if kb is None:
-            kb = await KnowledgeBase.create(name="test-kb", description="")
     return await RAGQueryLog.create(
         user=user,
-        knowledge_base=kb,
         trace_id=trace_id,
         question_hash="h" + trace_id,
         question_summary="示例问题 " + trace_id,
