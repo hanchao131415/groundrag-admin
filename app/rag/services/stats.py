@@ -1,4 +1,4 @@
-"""Admin dashboard statistics — operational + evaluation metrics."""
+"""Admin dashboard statistics — operational and token-usage metrics."""
 
 from __future__ import annotations
 

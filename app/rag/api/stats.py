@@ -11,6 +11,6 @@ router = APIRouter(dependencies=[DependPermission], tags=["rag-stats"])
 
 @router.get("/rag/stats/dashboard", summary="Admin dashboard with all metrics")
 async def dashboard_endpoint():
-    """Returns operational metrics, latency breakdown, evaluation metrics, and daily trend."""
+    """Returns operational metrics, latency breakdown, token usage, and daily trend."""
     data = await dashboard()
     return Success(data=data)
