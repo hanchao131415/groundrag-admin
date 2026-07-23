@@ -13,7 +13,6 @@ async def dashboard() -> Dict[str, Any]:
     return {
         "operational": await _operational_metrics(),
         "latency": await _latency_breakdown(),
-        "evaluation": await _evaluation_metrics(),
         "token_usage": await _token_usage(),
         "daily": await _daily_trend(),
     }
@@ -133,10 +132,20 @@ async def _daily_trend() -> List[Dict[str, Any]]:
     seven_days_ago = (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d")
     rows = await conn.execute_query("""
         SELECT date(created_at) as day, count(*) as cnt,
-               SUM(CASE WHEN status='succeeded' THEN 1 ELSE 0 END) as ok
+               SUM(CASE WHEN status='succeeded' THEN 1 ELSE 0 END) as ok,
+               COALESCE(SUM(input_tokens),0) as in_tok,
+               COALESCE(SUM(output_tokens),0) as out_tok,
+               COALESCE(SUM(estimated_cost),0) as cost
         FROM rag_query_log WHERE created_at >= ? GROUP BY day ORDER BY day
     """, [seven_days_ago])
-    return [{"day": r["day"], "total": r["cnt"], "ok": r["ok"]} for r in (rows[1] or [])]
+    return [
+        {
+            "day": r["day"], "total": r["cnt"], "ok": r["ok"],
+            "input_tokens": r["in_tok"], "output_tokens": r["out_tok"],
+            "cost_usd": round(float(r["cost"] or 0), 6),
+        }
+        for r in (rows[1] or [])
+    ]
 
 
 def _parse_ids(ids_str: str) -> List[int]:

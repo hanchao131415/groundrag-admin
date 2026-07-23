@@ -327,7 +327,7 @@ async def test_dashboard_empty_when_no_data(database):
 
     data = await dashboard()
     assert data["operational"]["total_queries"] == 0
-    assert data["evaluation"]["has_data"] is False
+    assert "evaluation" not in data
     assert data["daily"] == []
 
 
@@ -352,8 +352,8 @@ async def test_dashboard_aggregates_operational_and_latency(database):
     assert dist["timeout"] == 1   # 6000ms
 
 
-async def test_dashboard_evaluation_metrics_from_samples(database):
-    from app.rag.services.stats import dashboard
+async def test_evaluation_metrics_from_samples(database):
+    from app.rag.services.stats import _evaluation_metrics
 
     # 一个样本:relevant={1,2,3}, retrieved={1,2,4} → tp=2, p=2/3, r=2/3, f1=2/3
     await RAGEvalSample.create(
@@ -362,12 +362,27 @@ async def test_dashboard_evaluation_metrics_from_samples(database):
         retrieved_doc_ids="1,2,4",
         k_value=5,
     )
-    data = await dashboard()
-    ev = data["evaluation"]
+    ev = await _evaluation_metrics()
     assert ev["has_data"] is True
     assert ev["samples"] == 1
     assert ev["avg_precision"] == round(2 / 3, 4)
     assert ev["avg_recall"] == round(2 / 3, 4)
+
+
+async def test_daily_trend_carries_token_and_cost_fields(database):
+    from app.rag.services.stats import dashboard
+
+    now = datetime.now()
+    await _make_query_log(trace_id="d1", input_tokens=100, output_tokens=50, cost="0.002", created_at=now)
+    await _make_query_log(trace_id="d2", input_tokens=200, output_tokens=30, cost="0.001", created_at=now)
+
+    data = await dashboard()
+    today = data["daily"][0]
+    assert today["total"] == 2
+    assert today["ok"] == 2
+    assert today["input_tokens"] == 300
+    assert today["output_tokens"] == 80
+    assert today["cost_usd"] == round(0.003, 6)
 
 
 async def test_dashboard_token_usage_aggregation(database):
