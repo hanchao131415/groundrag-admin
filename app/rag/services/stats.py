@@ -117,7 +117,7 @@ async def _token_usage() -> Dict[str, Any]:
                COUNT(*) AS queries
         FROM rag_query_log
     """)
-    r = rows[1][0] if rows[1] else {}
+    r = dict(rows[1][0]) if rows[1] else {}
     return {
         "input_tokens": r.get("input_tokens", 0) or 0,
         "output_tokens": r.get("output_tokens", 0) or 0,

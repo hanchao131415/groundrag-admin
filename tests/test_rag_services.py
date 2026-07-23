@@ -370,6 +370,20 @@ async def test_dashboard_evaluation_metrics_from_samples(database):
     assert ev["avg_recall"] == round(2 / 3, 4)
 
 
+async def test_dashboard_token_usage_aggregation(database):
+    from app.rag.services.stats import dashboard
+
+    now = datetime.now()
+    await _make_query_log(trace_id="u1", input_tokens=100, output_tokens=50, created_at=now)
+    await _make_query_log(trace_id="u2", input_tokens=200, output_tokens=30, created_at=now)
+
+    tu = (await dashboard())["token_usage"]
+    assert tu["input_tokens"] == 300
+    assert tu["output_tokens"] == 80
+    assert tu["total_tokens"] == 380
+    assert tu["queries"] == 2
+
+
 # ---------------------------------------------------------------------------
 # traces service
 # ---------------------------------------------------------------------------
