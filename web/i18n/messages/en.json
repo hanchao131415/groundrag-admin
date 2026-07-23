@@ -49,13 +49,14 @@
         "latency_medium": "Normal (0.5-2 s)",
         "latency_slow": "Slow (2-5 s)",
         "latency_timeout": "Timeout (>5 s)",
-        "retrieval_quality": "Retrieval quality",
-        "no_eval_title": "No evaluation samples",
-        "no_eval_detail": "Add labeled retrieval samples to calculate Precision, Recall and F1.",
-        "eval_samples": "Evaluated {samples} samples at Top-{k}",
-        "precision": "Precision@K",
-        "recall": "Recall@K",
-        "f1": "F1@K"
+        "trend_title": "Retrieval trend (7 days)",
+        "trend_axis_tokens": "tokens",
+        "trend_axis_queries": "queries",
+        "trend_input": "Input tokens",
+        "trend_output": "Output tokens",
+        "trend_queries": "Queries",
+        "no_trend": "No trend data",
+        "cost_7d": "7-day cost {total} (avg {avg}/day)"
       },
       "readiness": {
         "fully_ready": "RAG fully ready",

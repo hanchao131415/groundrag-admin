@@ -2,13 +2,11 @@
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
-  NAlert,
   NButton,
   NCard,
   NEmpty,
   NGi,
   NGrid,
-  NProgress,
   NSpace,
   NSpin,
   NStatistic,
@@ -20,6 +18,7 @@ import ragApi from '@/api/rag'
 import TheIcon from '@/components/icon/TheIcon.vue'
 import CommonPage from '@/components/page/CommonPage.vue'
 import { formatCost, formatMs } from '@/utils/format'
+import RagTrendChart from './RagTrendChart.vue'
 
 defineOptions({ name: 'RagDashboard' })
 
@@ -29,7 +28,9 @@ const data = ref(null)
 
 const operational = computed(() => data.value?.operational || {})
 const tokenUsage = computed(() => data.value?.token_usage || {})
-const evaluation = computed(() => data.value?.evaluation || {})
+const daily = computed(() => data.value?.daily || [])
+
+const cost7d = computed(() => daily.value.reduce((sum, d) => sum + (d.cost_usd || 0), 0))
 
 async function refresh() {
   loading.value = true
@@ -41,10 +42,6 @@ async function refresh() {
   } finally {
     loading.value = false
   }
-}
-
-function percent(value) {
-  return Math.round((value || 0) * 100)
 }
 
 onMounted(refresh)
@@ -88,34 +85,44 @@ onMounted(refresh)
           ></NGi>
         </NGrid>
 
+        <NCard :title="$t('views.rag.dashboard.token_usage')" size="small">
+          <NGrid :cols="3" :x-gap="12">
+            <NGi
+              ><NStatistic
+                :label="$t('views.rag.dashboard.input_tokens')"
+                :value="tokenUsage.input_tokens || 0"
+            /></NGi>
+            <NGi
+              ><NStatistic
+                :label="$t('views.rag.dashboard.output_tokens')"
+                :value="tokenUsage.output_tokens || 0"
+            /></NGi>
+            <NGi
+              ><NStatistic
+                :label="$t('views.rag.dashboard.total_tokens')"
+                :value="tokenUsage.total_tokens || 0"
+            /></NGi>
+          </NGrid>
+          <div class="usage-footer">
+            <NText depth="3">{{
+              $t('views.rag.dashboard.avg_usage', {
+                input: tokenUsage.avg_input_tokens || 0,
+                output: tokenUsage.avg_output_tokens || 0,
+              })
+            }}</NText>
+            <NText depth="3">{{
+              $t('views.rag.dashboard.cost_7d', {
+                total: formatCost(cost7d),
+                avg: formatCost(daily.length ? cost7d / daily.length : 0),
+              })
+            }}</NText>
+          </div>
+        </NCard>
+
         <NGrid responsive="screen" cols="1 l:2" :x-gap="16" :y-gap="16">
           <NGi>
-            <NCard :title="$t('views.rag.dashboard.token_usage')" size="small">
-              <NGrid :cols="3" :x-gap="12">
-                <NGi
-                  ><NStatistic
-                    :label="$t('views.rag.dashboard.input_tokens')"
-                    :value="tokenUsage.input_tokens || 0"
-                /></NGi>
-                <NGi
-                  ><NStatistic
-                    :label="$t('views.rag.dashboard.output_tokens')"
-                    :value="tokenUsage.output_tokens || 0"
-                /></NGi>
-                <NGi
-                  ><NStatistic
-                    :label="$t('views.rag.dashboard.total_tokens')"
-                    :value="tokenUsage.total_tokens || 0"
-                /></NGi>
-              </NGrid>
-              <div class="usage-footer">
-                <NText depth="3">{{
-                  $t('views.rag.dashboard.avg_usage', {
-                    input: tokenUsage.avg_input_tokens || 0,
-                    output: tokenUsage.avg_output_tokens || 0,
-                  })
-                }}</NText>
-              </div>
+            <NCard :title="$t('views.rag.dashboard.trend_title')" size="small">
+              <RagTrendChart :daily="daily" />
             </NCard>
           </NGi>
           <NGi>
@@ -146,38 +153,6 @@ onMounted(refresh)
             </NCard>
           </NGi>
         </NGrid>
-
-        <NCard :title="$t('views.rag.dashboard.retrieval_quality')" size="small">
-          <NAlert
-            v-if="!evaluation.has_data"
-            type="info"
-            :title="$t('views.rag.dashboard.no_eval_title')"
-          >
-            {{ $t('views.rag.dashboard.no_eval_detail') }}
-          </NAlert>
-          <NGrid v-else responsive="screen" cols="1 s:3" :x-gap="24" :y-gap="16">
-            <NGi
-              v-for="metric in ['precision', 'recall', 'f1']"
-              :key="metric"
-              class="quality-metric"
-            >
-              <NProgress
-                type="circle"
-                :percentage="percent(evaluation[`avg_${metric}`])"
-                :height="92"
-              />
-              <NText strong>{{ $t(`views.rag.dashboard.${metric}`) }}</NText>
-            </NGi>
-          </NGrid>
-          <div v-if="evaluation.has_data" class="quality-footer">
-            <NText depth="3">{{
-              $t('views.rag.dashboard.eval_samples', {
-                samples: evaluation.evaluated,
-                k: evaluation.k,
-              })
-            }}</NText>
-          </div>
-        </NCard>
       </NSpace>
       <NEmpty v-else-if="!loading" :description="$t('views.rag.dashboard.empty')" />
     </NSpin>
@@ -185,11 +160,13 @@ onMounted(refresh)
 </template>
 
 <style scoped>
-.usage-footer,
-.quality-footer {
+.usage-footer {
   margin-top: 16px;
   padding-top: 12px;
   border-top: 1px solid rgba(128, 128, 128, 0.18);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
 }
 .distribution {
   display: grid;
@@ -201,13 +178,6 @@ onMounted(refresh)
   align-items: center;
   justify-content: space-between;
   min-height: 28px;
-}
-.quality-metric {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-direction: column;
-  gap: 8px;
 }
 @media (max-width: 640px) {
   .distribution {

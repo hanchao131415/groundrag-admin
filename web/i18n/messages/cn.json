@@ -49,13 +49,14 @@
         "latency_medium": "正常（0.5-2s）",
         "latency_slow": "较慢（2-5s）",
         "latency_timeout": "超时（>5s）",
-        "retrieval_quality": "检索质量评估",
-        "no_eval_title": "暂无评估样本",
-        "no_eval_detail": "请添加带有标准答案的检索样本后，再计算 Precision、Recall 和 F1。",
-        "eval_samples": "已评估 {samples} 个样本，Top-{k}",
-        "precision": "Precision@K",
-        "recall": "Recall@K",
-        "f1": "F1@K"
+        "trend_title": "检索趋势（近 7 天）",
+        "trend_axis_tokens": "token",
+        "trend_axis_queries": "查询数",
+        "trend_input": "输入 token",
+        "trend_output": "输出 token",
+        "trend_queries": "查询量",
+        "no_trend": "暂无趋势数据",
+        "cost_7d": "近 7 天成本 {total}（日均 {avg}）"
       },
       "readiness": {
         "fully_ready": "RAG 完全就绪",
