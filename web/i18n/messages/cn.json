@@ -30,6 +30,33 @@
       "label_more": "更多"
     },
     "rag": {
+      "dashboard": {
+        "title": "RAG 统计仪表板",
+        "refresh": "刷新",
+        "load_failed": "统计数据加载失败",
+        "empty": "暂无统计数据",
+        "total_queries": "总查询数",
+        "success_rate": "成功率",
+        "avg_latency": "平均延迟",
+        "total_cost": "累计成本",
+        "token_usage": "Token 使用量",
+        "input_tokens": "输入 Token",
+        "output_tokens": "输出 Token",
+        "total_tokens": "总 Token",
+        "avg_usage": "单次平均：输入 {input} / 输出 {output}",
+        "latency_distribution": "延迟分布",
+        "latency_fast": "快速（<500ms）",
+        "latency_medium": "正常（0.5-2s）",
+        "latency_slow": "较慢（2-5s）",
+        "latency_timeout": "超时（>5s）",
+        "retrieval_quality": "检索质量评估",
+        "no_eval_title": "暂无评估样本",
+        "no_eval_detail": "请添加带有标准答案的检索样本后，再计算 Precision、Recall 和 F1。",
+        "eval_samples": "已评估 {samples} 个样本，Top-{k}",
+        "precision": "Precision@K",
+        "recall": "Recall@K",
+        "f1": "F1@K"
+      },
       "readiness": {
         "fully_ready": "RAG 完全就绪",
         "available_stale": "服务可用，索引待更新",

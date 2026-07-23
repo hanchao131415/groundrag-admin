@@ -14,6 +14,7 @@ async def dashboard() -> Dict[str, Any]:
         "operational": await _operational_metrics(),
         "latency": await _latency_breakdown(),
         "evaluation": await _evaluation_metrics(),
+        "token_usage": await _token_usage(),
         "daily": await _daily_trend(),
     }
 
@@ -70,17 +71,17 @@ async def _latency_breakdown() -> Dict[str, Any]:
 
 async def _evaluation_metrics() -> Dict[str, Any]:
     conn = Tortoise.get_connection("sqlite")
-    rows = await conn.execute_query("""
-        SELECT count(*) as total FROM rag_eval_sample
-    """)
+    # 评估样本是可选能力；旧数据库尚未迁移时返回空状态，不影响仪表板其它指标。
+    try:
+        rows = await conn.execute_query("SELECT count(*) as total FROM rag_eval_sample")
+    except Exception:
+        return {"samples": 0, "evaluated": 0, "avg_precision": 0, "avg_recall": 0, "avg_f1": 0, "k": 5, "has_data": False}
     total = rows[1][0]["total"] if rows[1] else 0
     if total == 0:
         return {"samples": 0, "avg_precision": 0, "avg_recall": 0, "avg_f1": 0, "k": 5, "has_data": False}
 
     # Compute P/R/F1 for each sample
-    rows = await conn.execute_query(
-        "SELECT id, relevant_doc_ids, retrieved_doc_ids, k_value FROM rag_eval_sample"
-    )
+    rows = await conn.execute_query("SELECT id, relevant_doc_ids, retrieved_doc_ids, k_value FROM rag_eval_sample")
     precisions, recalls, f1s = [], [], []
     for row in rows[1]:
         if row["relevant_doc_ids"] and row["retrieved_doc_ids"]:
@@ -102,6 +103,28 @@ async def _evaluation_metrics() -> Dict[str, Any]:
         "avg_recall": round(sum(recalls) / n, 4) if n else 0,
         "avg_f1": round(sum(f1s) / n, 4) if n else 0,
         "k": 5, "has_data": n > 0,
+    }
+
+
+async def _token_usage() -> Dict[str, Any]:
+    """Return token split and average usage for the query log."""
+    conn = Tortoise.get_connection("sqlite")
+    rows = await conn.execute_query("""
+        SELECT COALESCE(SUM(input_tokens), 0) AS input_tokens,
+               COALESCE(SUM(output_tokens), 0) AS output_tokens,
+               COALESCE(AVG(input_tokens), 0) AS avg_input_tokens,
+               COALESCE(AVG(output_tokens), 0) AS avg_output_tokens,
+               COUNT(*) AS queries
+        FROM rag_query_log
+    """)
+    r = rows[1][0] if rows[1] else {}
+    return {
+        "input_tokens": r.get("input_tokens", 0) or 0,
+        "output_tokens": r.get("output_tokens", 0) or 0,
+        "total_tokens": (r.get("input_tokens", 0) or 0) + (r.get("output_tokens", 0) or 0),
+        "avg_input_tokens": round(r.get("avg_input_tokens", 0) or 0, 1),
+        "avg_output_tokens": round(r.get("avg_output_tokens", 0) or 0, 1),
+        "queries": r.get("queries", 0) or 0,
     }
 
 

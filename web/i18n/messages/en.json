@@ -30,6 +30,33 @@
       "label_more": "More"
     },
     "rag": {
+      "dashboard": {
+        "title": "RAG analytics",
+        "refresh": "Refresh",
+        "load_failed": "Failed to load analytics",
+        "empty": "No analytics data",
+        "total_queries": "Total queries",
+        "success_rate": "Success rate",
+        "avg_latency": "Average latency",
+        "total_cost": "Total cost",
+        "token_usage": "Token usage",
+        "input_tokens": "Input tokens",
+        "output_tokens": "Output tokens",
+        "total_tokens": "Total tokens",
+        "avg_usage": "Average per query: {input} input / {output} output",
+        "latency_distribution": "Latency distribution",
+        "latency_fast": "Fast (<500 ms)",
+        "latency_medium": "Normal (0.5-2 s)",
+        "latency_slow": "Slow (2-5 s)",
+        "latency_timeout": "Timeout (>5 s)",
+        "retrieval_quality": "Retrieval quality",
+        "no_eval_title": "No evaluation samples",
+        "no_eval_detail": "Add labeled retrieval samples to calculate Precision, Recall and F1.",
+        "eval_samples": "Evaluated {samples} samples at Top-{k}",
+        "precision": "Precision@K",
+        "recall": "Recall@K",
+        "f1": "F1@K"
+      },
       "readiness": {
         "fully_ready": "RAG fully ready",
         "available_stale": "Service available, index update required",
